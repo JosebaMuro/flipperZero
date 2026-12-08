@@ -39,4 +39,6 @@ dependencies {
     implementation("com.google.protobuf:protobuf-javalite:4.35.1")
     // IA en el dispositivo (opcional en tiempo de ejecución)
     implementation("com.google.mediapipe:tasks-genai:0.10.29")
+    // MPImage/BitmapImageBuilder para pasar la pantalla del Flipper al modelo con visión
+    implementation("com.google.mediapipe:tasks-vision:0.10.29")
 }

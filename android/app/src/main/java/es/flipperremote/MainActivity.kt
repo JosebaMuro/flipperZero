@@ -33,6 +33,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.flipperdevices.protobuf.Flipper
 import com.flipperdevices.protobuf.screen.Gui
 import es.flipperremote.ai.AiBackend
 import es.flipperremote.ai.AiSettings
@@ -360,7 +361,7 @@ class MainActivity : Activity() {
 
     private fun launch(name: String, args: String = "") = task("Abrir $name") {
         try { hub.api.startApp(name, args) } catch (e: es.flipperremote.rpc.RpcException) {
-            if (e.status == com.flipperdevices.protobuf.Flipper.CommandStatus.ERROR_APP_SYSTEM_LOCKED) {
+            if (e.status == Flipper.CommandStatus.ERROR_APP_SYSTEM_LOCKED) {
                 hub.api.exitApp(); delay(600); hub.api.startApp(name, args)
             } else throw e
         }
