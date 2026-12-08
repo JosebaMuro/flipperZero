@@ -86,6 +86,24 @@ U2F y Archive. Las herramientas del set van como `.fap` en la SD.
 
 ---
 
+## Scripts de auditoría y payloads (en la app Exposure Demo)
+
+La app **Exposure Demo** incluye, en sus `resources/`, scripts para el **JS Runner**
+y payloads **BadUSB** de demostración, que se instalan en la SD:
+
+- `/ext/apps/Scripts/` — scripts JS (uso autorizado):
+  - `audit_subghz_scan.js` — barrido de RSSI por frecuencia (detecta transmisores).
+  - `audit_i2c_scan.js` — escaneo de direcciones en un bus I²C.
+  - `audit_uart_probe.js` — sondeo de consolas de debug por UART.
+  - `audit_badusb_recon.js` — demo de riesgo HID al conectar a tu PC.
+  - `audit_full_sweep.js` — **orquestación**: secuencia Sub-GHz + I²C + UART y
+    escribe un informe JSON (formato Exposure Demo) para la IA del APK.
+- `/ext/badusb/` — payloads BadUSB de concienciación (Windows/macOS), inocuos,
+  para auditar tus propios equipos.
+
+> Los scripts y payloads están pensados para **auditar material/equipos propios o
+> con permiso**. No exfiltran datos.
+
 ## Compilar
 
 ### En GitHub Actions (recomendado)

@@ -9,5 +9,6 @@ App(
     fap_icon="icon.png",
     fap_description="Auditoria defensiva: inventaria que exponen tus dumps/lecturas y genera un informe JSON para la IA del APK. Uso autorizado.",
     fap_author="JosebaMuro",
-    fap_version="0.1",
+    fap_version="0.2",
+    resources="resources",
 )

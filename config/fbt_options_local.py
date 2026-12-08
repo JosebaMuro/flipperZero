@@ -71,5 +71,52 @@ EXTRA_EXT_APPS = [
 
     # --- Demostrador de exposicion (DEFENSIVO, en applications_user) ---------
     "exposure_demo",          # Audita que exponen tus dumps/lecturas -> JSON para la IA del APK
-    # (BadUSB/BadKB, HID y U2F ya vienen integrados en el firmware base)
+    # (BadUSB/BadKB, HID y U2F ya vienen integrados en el firmware base; el
+    #  demostrador trae payloads BadUSB de ejemplo y scripts JS en sus resources)
+
+    # ====================================================================
+    #  AMPLIACION DEL SET DE PENTEST (auditoria AUTORIZADA sobre lo propio)
+    # ====================================================================
+
+    # --- Sub-GHz (mas herramientas) ----------------------------------------
+    "proto_pirate",           # Analisis/ataque a rolling codes (estudio de mandos)
+    "rolling_flaws",          # Demostrar fallos en implementaciones de rolling code
+    "tpms",                   # Leer sensores de presion de neumaticos (TPMS)
+    "weather_station",        # Decodificar estaciones meteo 433/868
+    "meal_pager",             # Pagers de aviso de restaurantes
+    "subghz_playlist_creator",# Crear playlists de capturas .sub
+    "flipper_share",          # Compartir/transferir capturas Sub-GHz
+
+    # --- NFC (mas herramientas) --------------------------------------------
+    "ulc_brute",              # Fuerza bruta de claves MIFARE Ultralight-C
+    "ulcfkey",                # Gestion de claves Ultralight-C
+    "ulc_relay",              # Relay/estudio de Ultralight-C
+    "nfc_playlist",           # Emular una lista de tarjetas NFC en secuencia
+    "saflip",                 # Analisis de tarjetas SAFLOK (cerraduras de hotel)
+    "weebo",                  # Lectura de etiquetas tipo amiibo/NTAG
+    "iso15693_nfc_writer",    # Escritura de etiquetas ISO15693 (HF vicinity)
+
+    # --- Infrarrojos --------------------------------------------------------
+    "ir_remote",              # Mando IR configurable por botones
+
+    # --- GPIO / bus hacking (mas herramientas) -----------------------------
+    "flipper_spi_terminal",   # Terminal SPI avanzado (volcado/sniff de buses SPI)
+    "swd_probe",              # Sonda SWD (depuracion/volcado de MCUs ARM)
+    "avr_isp",                # Programador/lector ISP de AVR
+    "can_tools",              # Herramientas de bus CAN (automocion)
+    "dap_link",               # CMSIS-DAP: depuracion de targets ARM
+
+    # ====================================================================
+    #  SET OPCIONAL: modulo ESP32 (Marauder / WiFi) - REQUIERE HARDWARE
+    #  EXTERNO conectado al GPIO. Las apps COMPILAN sin el modulo; solo
+    #  funcionan en el Flipper cuando el ESP32 esta presente.
+    # ====================================================================
+    "esp32_wifi_marauder",    # Companion de Marauder (scan/deauth/beacon WiFi)
+    "ghost_esp",              # UI Ghost ESP (WiFi/BLE)
+    "evil_portal",            # Portal cautivo para pruebas de phishing propias
+    "esp_flasher",            # Flashear firmware al modulo ESP32
+    "wifi_scanner",           # Escaner de redes WiFi
+    "esp8266_deauther",       # Deauth WiFi (modulo ESP8266/ESP32)
+    "wardriver",              # Wardriving (mapear redes propias/autorizadas)
+    "blackhat",               # Flipper Blackhat (toolkit WiFi sobre Linux ESP)
 ]

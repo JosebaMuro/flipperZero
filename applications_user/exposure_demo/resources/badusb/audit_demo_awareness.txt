@@ -1,0 +1,16 @@
+REM Demo DEFENSIVA de concienciacion BadUSB (Windows). Uso en TU PROPIO equipo.
+REM Abre el bloc de notas y escribe un aviso. No exfiltra ni modifica nada.
+DELAY 1500
+GUI r
+DELAY 500
+STRING notepad
+ENTER
+DELAY 1500
+STRING [Demo de concienciacion BadUSB]
+ENTER
+STRING Un dispositivo HID no confiable conectado a este PC podria
+ENTER
+STRING ejecutar comandos en segundos, sin tu permiso.
+ENTER
+STRING Bloquea el equipo al ausentarte y no conectes USB desconocidos.
+ENTER

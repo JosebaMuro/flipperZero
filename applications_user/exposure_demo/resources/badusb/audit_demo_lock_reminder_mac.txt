@@ -1,0 +1,13 @@
+REM Demo DEFENSIVA (macOS): abre TextEdit y escribe un aviso. Uso en TU equipo.
+DELAY 1500
+GUI SPACE
+DELAY 500
+STRING TextEdit
+ENTER
+DELAY 2000
+GUI n
+DELAY 800
+STRING [Demo BadUSB] Un HID no confiable puede teclear comandos al instante.
+ENTER
+STRING Bloquea tu Mac al ausentarte (Ctrl-Cmd-Q) y revisa que conectas por USB.
+ENTER

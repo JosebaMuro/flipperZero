@@ -1,0 +1,7 @@
+REM Demo DEFENSIVA (Windows): muestra en pantalla que datos del sistema podria
+REM leer un HID no confiable. Uso en TU PROPIO equipo. NO envia nada fuera.
+DELAY 1500
+GUI r
+DELAY 500
+STRING powershell -NoExit -Command "Write-Host '== Exposure Demo (local, sin exfiltracion) =='; hostname; whoami; (Get-NetIPAddress -AddressFamily IPv4 | Select-Object IPAddress,InterfaceAlias | Format-Table)"
+ENTER
