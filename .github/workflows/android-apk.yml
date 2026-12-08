@@ -30,8 +30,12 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Android SDK (preinstalado en el runner)
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK" > local.properties
+          ls "$SDK"
 
       - name: Compilar APK debug
         run: |
