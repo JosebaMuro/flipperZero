@@ -42,6 +42,13 @@ jobs:
       - name: Aplicar configuración ligera (set de auditoría)
         run: |
           cp harness/config/fbt_options_local.py momentum/fbt_options_local.py
+          # Apps propias (p. ej. exposure_demo) a applications_user de Momentum.
+          if [ -d harness/applications_user ]; then
+            mkdir -p momentum/applications_user
+            cp -r harness/applications_user/. momentum/applications_user/
+            echo "== applications_user copiado =="
+            ls -la momentum/applications_user
+          fi
           echo "== fbt_options_local.py aplicado =="
           cat momentum/fbt_options_local.py
 

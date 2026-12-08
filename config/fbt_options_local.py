@@ -68,5 +68,8 @@ EXTRA_EXT_APPS = [
 
     # --- USB ----------------------------------------------------------------
     "mass_storage",           # Emular almacenamiento USB
+
+    # --- Demostrador de exposicion (DEFENSIVO, en applications_user) ---------
+    "exposure_demo",          # Audita que exponen tus dumps/lecturas -> JSON para la IA del APK
     # (BadUSB/BadKB, HID y U2F ya vienen integrados en el firmware base)
 ]
