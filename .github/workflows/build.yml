@@ -35,6 +35,9 @@ jobs:
           cd momentum
           git checkout "${MOMENTUM_REF}"
           git submodule update --init --recursive --depth 1
+          # Momentum scripts/version.py parsea 'git remote -v' y falla con el
+          # HEAD detached del runner; sin remote cae a un origin por defecto.
+          git remote remove origin || true
 
       - name: Aplicar configuración ligera (set de auditoría)
         run: |
