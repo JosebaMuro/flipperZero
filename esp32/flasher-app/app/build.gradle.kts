@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "net.bruce.m5flasher"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "net.bruce.m5flasher"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = 1
         versionName = "1.0"
     }

@@ -43,7 +43,7 @@ jobs:
           packages: ""
 
       - name: Instalar paquetes del SDK
-        run: yes | sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null || true
+        run: yes | sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
 
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
