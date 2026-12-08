@@ -1,0 +1,104 @@
+name: Build firmware
+
+# Compila el firmware Momentum "Lean Audit" usando el toolchain OFICIAL de
+# Flipper (fbt lo descarga solo en el runner). Sube el .tgz como artifact en
+# cada push, y publica un Release cuando se hace push de un tag v*.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Commit de Next-Flip/Momentum-Firmware sobre el que compilamos.
+  MOMENTUM_REPO: Next-Flip/Momentum-Firmware
+  MOMENTUM_REF: d3f89dfe2ef6b01839201598e9be1590cba80322
+  TARGET_HW: "7"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout harness (este repo)
+        uses: actions/checkout@v4
+        with:
+          path: harness
+
+      - name: Clonar Momentum + submódulos (fijado al commit)
+        run: |
+          set -e
+          git clone --filter=blob:none "https://github.com/${MOMENTUM_REPO}.git" momentum
+          cd momentum
+          git checkout "${MOMENTUM_REF}"
+          git submodule update --init --recursive --depth 1
+
+      - name: Aplicar configuración ligera (set de auditoría)
+        run: |
+          cp harness/config/fbt_options_local.py momentum/fbt_options_local.py
+          echo "== fbt_options_local.py aplicado =="
+          cat momentum/fbt_options_local.py
+
+      - name: Compilar firmware + FAP del set
+        working-directory: momentum
+        run: |
+          ./fbt TARGET_HW=${TARGET_HW} DEBUG=0 COMPACT=1 copro_dist updater_package fap_dist
+          echo "API version: $(./fbt TARGET_HW=${TARGET_HW} get_apiversion || true)"
+
+      - name: Recoger artefactos
+        id: pack
+        working-directory: momentum
+        run: |
+          set -e
+          mkdir -p ../out
+          # Paquete instalable (qFlipper / web updater / app Android por BLE)
+          cp dist/f7-*/flipper-z-f7-update-*.tgz ../out/ 2>/dev/null || true
+          # DFU completo (flasheo por USB DFU)
+          cp dist/f7-*/flipper-z-f7-full-*.dfu   ../out/ 2>/dev/null || true
+          # SDK (para compilar FAPs externas con ufbt)
+          cp dist/f7-*/flipper-z-f7-sdk-*.zip    ../out/ 2>/dev/null || true
+          # Carpeta de recursos (asset packs + FAPs del set) para la SD
+          if [ -d build/latest/resources ]; then
+            tar czpf ../out/flipper-z-f7-resources.tgz -C build/latest resources
+          fi
+          echo "== contenido de out/ =="
+          ls -la ../out/
+          echo "faps_count=$(find build/f7-firmware-C/.extapps -name '*.fap' 2>/dev/null | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: Subir artifact (todos los builds)
+        uses: actions/upload-artifact@v4
+        with:
+          name: momentum-lean-audit
+          path: out/*
+          if-no-files-found: error
+
+      - name: Publicar Release (solo en tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: false
+          body: |
+            ## Momentum "Lean Audit" — ${{ github.ref_name }}
+
+            Firmware Momentum para Flipper Zero compilado en modo eficiente
+            (`DEBUG=0 COMPACT=1`, stack BLE light) con un set de herramientas de
+            auditoría basado **solo en los periféricos de fábrica** (sin ESP32/WiFi
+            ni NRF24). FAPs incluidas en este build: **${{ steps.pack.outputs.faps_count }}**.
+
+            Base: `${{ env.MOMENTUM_REPO }}` @ `${{ env.MOMENTUM_REF }}`.
+
+            ### Cómo instalar
+            - **qFlipper / app móvil:** instala `flipper-z-f7-update-*.tgz`.
+            - **Web updater:** https://lab.flipper.net/ → Install from file → el `.tgz`.
+            - **USB DFU (recuperación):** flashea `flipper-z-f7-full-*.dfu`.
+
+            ### Uso previsto
+            Pentesting **autorizado** de sistemas automatizados. No incluye funciones
+            pensadas para saltar seguridad ni DoS.
+
+            ⚠️ Instalar firmware custom puede anular la garantía. Haz copia de tus
+            datos de la SD antes de actualizar.
