@@ -1,0 +1,142 @@
+name: Build ESP32 firmware (M5StickC Plus2)
+
+# Compila el firmware Bruce para el M5Stack M5StickC Plus2 usando PlatformIO
+# (el toolchain lo descarga solo el runner de GitHub). Bruce es un multitool de
+# auditoria WiFi/BLE/IR/RF con menu en pantalla, pensado para administradores de
+# redes y sistemas domoticos que auditan su propia infraestructura.
+#
+# Mismo patron que el firmware del Flipper: este repo es un *harness* ligero que
+# clona Bruce fijado a un commit, compila el entorno de la placa y deja un unico
+# binario flasheable (Bruce-m5stack-cplus2.bin, se escribe en 0x0).
+#
+# - Sube el .bin como artifact en cada push de la rama.
+# - Publica un Release al hacer push de un tag esp32-v* (p. ej. esp32-v0.1.0).
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/esp32-m5stickc-plus2.yml"
+      - "esp32/**"
+    tags: ["esp32-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Repo base y commit fijado de Bruce sobre el que compilamos.
+  BRUCE_REPO: pr3y/Bruce
+  BRUCE_REF: 2b6ba4d490bfcf94ce2574c6154537dbd5838c3d
+  # Entorno de PlatformIO de la placa (definido en boards/m5stack-cplus2).
+  BRUCE_ENV: m5stack-cplus2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout harness (este repo)
+        uses: actions/checkout@v4
+        with:
+          path: harness
+
+      - name: Clonar Bruce (fijado al commit) + submodulos
+        run: |
+          set -e
+          git clone "https://github.com/${BRUCE_REPO}.git" bruce
+          cd bruce
+          git checkout "${BRUCE_REF}"
+          git submodule update --init --recursive
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache de PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-pio-${{ env.BRUCE_REF }}-${{ env.BRUCE_ENV }}
+          restore-keys: |
+            ${{ runner.os }}-pio-${{ env.BRUCE_REF }}-
+            ${{ runner.os }}-pio-
+
+      - name: Instalar PlatformIO + dependencias de build
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests esptool intelhex platformio
+
+      - name: Marcar version del build
+        working-directory: bruce
+        run: |
+          version="lean-audit-${GITHUB_SHA::7}"
+          echo "Version Bruce: $version"
+          # Bruce lee -DBRUCE_VERSION de platformio.ini (por defecto "dev").
+          sed -i "s/-DBRUCE_VERSION='\"dev\"'/-DBRUCE_VERSION='\"$version\"'/g" platformio.ini
+          grep -n "BRUCE_VERSION" platformio.ini || true
+
+      - name: Compilar firmware (${{ env.BRUCE_ENV }})
+        working-directory: bruce
+        run: |
+          set -o pipefail
+          platformio run -e "${BRUCE_ENV}" | tee "build-${BRUCE_ENV}.log"
+
+      - name: Recoger binario flasheable
+        id: pack
+        working-directory: bruce
+        run: |
+          set -e
+          mkdir -p ../out
+          # build.py (post-action) fusiona bootloader+particiones+app en un unico
+          # binario a escribir en 0x0 (web flasher / esptool / M5Burner / APK OTG).
+          cp "Bruce-${BRUCE_ENV}.bin" ../out/
+          sha256sum ../out/*.bin | tee ../out/SHA256SUMS.txt
+          echo "== contenido de out/ =="
+          ls -la ../out/
+          size=$(stat -c%s "../out/Bruce-${BRUCE_ENV}.bin")
+          echo "bin_size=$size" >> "$GITHUB_OUTPUT"
+
+      - name: Subir artifact (todos los builds)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bruce-m5stickc-plus2
+          path: out/*
+          if-no-files-found: error
+
+      - name: Publicar Release (solo en tags esp32-v*)
+        if: startsWith(github.ref, 'refs/tags/esp32-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: false
+          body: |
+            ## Bruce para M5StickC Plus2 — ${{ github.ref_name }}
+
+            Firmware **Bruce** (multitool de auditoria WiFi / BLE / IR / RF / red)
+            compilado para el **M5Stack M5StickC Plus2** (ESP32-PICO, 8 MB flash,
+            pantalla 135x240, 3 botones, bateria). Menu completo en pantalla,
+            pensado para **administradores de redes y sistemas domoticos** que
+            auditan su propia infraestructura.
+
+            Base: `${{ env.BRUCE_REPO }}` @ `${{ env.BRUCE_REF }}`
+            (entorno PlatformIO `${{ env.BRUCE_ENV }}`).
+
+            ### Que se descarga
+            - **`Bruce-m5stack-cplus2.bin`** — imagen unica flasheable, se escribe
+              en la direccion **0x0** (bootloader + particiones + app ya fusionados).
+            - `SHA256SUMS.txt` — suma de verificacion.
+
+            ### Como flashear
+            - **Movil (USB-OTG):** con el APK flasher del proyecto (lo mas directo).
+            - **Navegador:** web flasher de Bruce o https://espressif.github.io/esptool-js/
+              (Chrome/Edge via WebSerial, tambien sobre OTG en Android) → escribir en 0x0.
+            - **M5Burner:** importar el `.bin` como custom firmware.
+            - **esptool (PC):** `esptool.py --chip esp32 write_flash 0x0 Bruce-m5stack-cplus2.bin`
+
+            ### Uso previsto
+            Auditoria de seguridad **autorizada** sobre equipos y redes **propios**,
+            con consentimiento. No incluye funciones orientadas a atacar a terceros.
+
+            ⚠️ Instalar firmware puede requerir borrar la flash. Haz copia de lo
+            que tengas en el dispositivo antes de flashear.
