@@ -45,7 +45,7 @@ data class ExposureReport(
 
 object ExposureParser {
     /** Carpeta por defecto donde el firmware deja los informes. */
-    const val DIR = "/ext/apps_data/exposure"
+    const val DIR = "/ext/apps_data/exposure_demo"
 
     /**
      * Acepta un objeto JSON, NDJSON (un hallazgo por línea) o, como último

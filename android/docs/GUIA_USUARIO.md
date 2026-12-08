@@ -73,7 +73,7 @@ Escribe lo que necesitas ("leer RSSI", "menu submenu", "enviar infrarrojo") y la
 
 Herramienta **defensiva**: sirve para ver qué datos de **tus** dispositivos y tu entorno quedan al alcance de un Flipper, y para que la IA te aconseje cómo protegerlos. Úsala solo con lo tuyo o con permiso expreso.
 
-1. **Capturar**: abre en el Flipper la app de exposición del firmware (botón "Abrir demostrador"). Haz que lea tu entorno; deja sus informes en `/ext/apps_data/exposure/`.
+1. **Capturar**: abre en el Flipper la app de exposición del firmware (botón "Abrir demostrador"). Haz que lea tu entorno; deja sus informes en `/ext/apps_data/exposure_demo/`.
 2. **Cargar informes del Flipper**: la app descarga por Bluetooth los informes y los lista con el número de hallazgos y cuántos son graves. Toca uno para ver el detalle.
 3. **Informe de seguridad**: escribe qué quieres proteger (tarjetas, mando del garaje, llaves...) y pulsa **Generar informe de seguridad**. La IA local explica qué quedó expuesto, qué datos están en riesgo y qué hacer, ordenado por prioridad. Si no tienes IA configurada, verás igualmente el resumen de lo captado.
 
