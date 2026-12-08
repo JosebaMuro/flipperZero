@@ -709,7 +709,7 @@ class MainActivity : Activity() {
             task("Leer informes") {
                 reports.clear()
                 val entries = try { hub.api.list(ExposureParser.DIR) } catch (e: es.flipperremote.rpc.RpcException) {
-                    if (e.status == com.flipperdevices.protobuf.Flipper.CommandStatus.ERROR_STORAGE_NOT_EXIST) emptyList()
+                    if (e.status == Flipper.CommandStatus.ERROR_STORAGE_NOT_EXIST) emptyList()
                     else throw e
                 }
                 val files = entries.filter { !it.isDir && (it.name.endsWith(".json") || it.name.endsWith(".ndjson") || it.name.endsWith(".txt")) }
