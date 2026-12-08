@@ -24,12 +24,11 @@ class UsbSerialIo(private val port: UsbSerialPort) : EspLoader.SerialIo {
         return if (n > 0) buf.copyOfRange(0, n) else ByteArray(0)
     }
 
-    override fun setDtr(value: Boolean) { try { port.dtr = value } catch (e: Exception) {} }
-    override fun setRts(value: Boolean) { try { port.rts = value } catch (e: Exception) {} }
+    override fun setDtr(value: Boolean) { try { port.setDTR(value) } catch (e: Exception) {} }
+    override fun setRts(value: Boolean) { try { port.setRTS(value) } catch (e: Exception) {} }
 
     override fun purge() {
-        try { port.purgeHwBuffers(true, true) } catch (e: Exception) {}
-        // Vacia tambien cualquier byte pendiente de lectura.
+        // Vacia cualquier byte pendiente de lectura leyendo hasta agotar.
         try { while (port.read(buf, 20) > 0) { /* descarta */ } } catch (e: Exception) {}
     }
 

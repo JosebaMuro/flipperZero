@@ -37,6 +37,10 @@ jobs:
 
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # No instalar el paquete por defecto 'tools' (obsoleto, hace fallar la
+          # action); los paquetes necesarios se instalan en el paso siguiente.
+          packages: ""
 
       - name: Instalar paquetes del SDK
         run: yes | sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null || true
