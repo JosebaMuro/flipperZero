@@ -24,6 +24,9 @@
 #include <ibutton/ibutton_worker.h>
 #include <ibutton/ibutton_key.h>
 #include <ibutton/ibutton_protocols.h>
+#include <lfrfid/lfrfid_worker.h>
+#include <lfrfid/protocols/lfrfid_protocols.h>
+#include <toolbox/protocols/protocol_dict.h>
 
 #define TAG "ExposureDemo"
 #define OUT_DIR "/ext/apps_data/exposure_demo"
@@ -38,11 +41,13 @@ typedef enum {
 typedef enum {
     MenuScan,
     MenuIButton,
+    MenuRfid,
     MenuAbout,
 } MenuId;
 
 typedef enum {
     EventIButtonRead = 1,
+    EventRfidRead = 2,
 } CustomEvent;
 
 typedef struct {
@@ -55,6 +60,10 @@ typedef struct {
     iButtonProtocols* protocols;
     iButtonWorker* ibtn_worker;
     iButtonKey* ibtn_key;
+
+    ProtocolDict* rfid_dict;
+    LFRFIDWorker* rfid_worker;
+    ProtocolId rfid_proto;
 
     ViewId current_view;
     char session_fname[32];
@@ -438,6 +447,83 @@ static void handle_ibutton_read(App* app) {
     furi_string_free(brief);
 }
 
+/* --------------------- captura RFID 125kHz en vivo --------------------- */
+
+static void rfid_read_cb(LFRFIDWorkerReadResult result, ProtocolId protocol, void* context) {
+    App* app = context;
+    if(result == LFRFIDWorkerReadDone) {
+        app->rfid_proto = protocol;
+        view_dispatcher_send_custom_event(app->view_dispatcher, EventRfidRead);
+    }
+}
+
+static void start_rfid_capture(App* app) {
+    popup_reset(app->popup);
+    popup_set_header(app->popup, "Lectura RFID 125kHz", 64, 10, AlignCenter, AlignTop);
+    popup_set_text(
+        app->popup, "Acerca TU tarjeta\nde proximidad\n(uso autorizado)", 64, 30, AlignCenter, AlignTop);
+    app->current_view = ViewCapture;
+    view_dispatcher_switch_to_view(app->view_dispatcher, ViewCapture);
+
+    app->rfid_proto = PROTOCOL_NO;
+    lfrfid_worker_read_start(app->rfid_worker, LFRFIDWorkerReadTypeAuto, rfid_read_cb, app);
+}
+
+static void finish_rfid_capture(App* app) {
+    lfrfid_worker_stop(app->rfid_worker);
+}
+
+static void handle_rfid_read(App* app) {
+    finish_rfid_capture(app);
+    if(app->rfid_proto == PROTOCOL_NO) {
+        show_text(app, "No se pudo leer una tarjeta valida.\n\nPulsa atras y reintenta.");
+        return;
+    }
+    const char* name = protocol_dict_get_name(app->rfid_dict, app->rfid_proto);
+    FuriString* brief = furi_string_alloc();
+    protocol_dict_render_brief_data(app->rfid_dict, brief, app->rfid_proto);
+
+    FuriString* data_type = furi_string_alloc_printf("RFID 125kHz %s", name);
+    FuriString* detail = furi_string_alloc_printf("%s; %s", name, furi_string_get_cstr(brief));
+    FuriString* e_dt = furi_string_alloc();
+    FuriString* e_detail = furi_string_alloc();
+    json_escape(data_type, e_dt);
+    json_escape(detail, e_detail);
+
+    FuriString* obj = furi_string_alloc();
+    furi_string_printf(
+        obj,
+        "    {\n"
+        "      \"source\": \"lfrfid\",\n"
+        "      \"data_type\": \"%s\",\n"
+        "      \"severity\": \"high\",\n"
+        "      \"detail\": \"%s\",\n"
+        "      \"raw_ref\": null,\n"
+        "      \"capture\": \"live_read\",\n"
+        "      \"reveals\": \"Tarjeta de proximidad 125kHz leida en vivo; se clona a un T5577 con facilidad.\",\n"
+        "      \"data_categories\": [\"identifier\",\"access_credential\"],\n"
+        "      \"clonable\": true,\n"
+        "      \"attack_examples\": [\"Clonado a T5577\"]\n"
+        "    }",
+        furi_string_get_cstr(e_dt),
+        furi_string_get_cstr(e_detail));
+    add_finding(app, obj, 2);
+
+    FuriString* msg = furi_string_alloc_printf(
+        "Leida: %s\n%s\n\nAnadida al informe (severidad ALTA).\nPulsa atras.",
+        name,
+        furi_string_get_cstr(brief));
+    show_text(app, furi_string_get_cstr(msg));
+
+    furi_string_free(msg);
+    furi_string_free(obj);
+    furi_string_free(e_dt);
+    furi_string_free(e_detail);
+    furi_string_free(data_type);
+    furi_string_free(detail);
+    furi_string_free(brief);
+}
+
 /* --------------------- callbacks --------------------- */
 
 static void submenu_cb(void* context, uint32_t index) {
@@ -453,6 +539,8 @@ static void submenu_cb(void* context, uint32_t index) {
         }
     } else if(index == MenuIButton) {
         start_ibutton_capture(app);
+    } else if(index == MenuRfid) {
+        start_rfid_capture(app);
     } else if(index == MenuAbout) {
         show_text(
             app,
@@ -465,6 +553,9 @@ static bool custom_event_cb(void* context, uint32_t event) {
     if(event == EventIButtonRead) {
         handle_ibutton_read(app);
         return true;
+    } else if(event == EventRfidRead) {
+        handle_rfid_read(app);
+        return true;
     }
     return false;
 }
@@ -476,6 +567,7 @@ static bool navigation_cb(void* context) {
     }
     if(app->current_view == ViewCapture) {
         finish_ibutton_capture(app);
+        finish_rfid_capture(app);
     }
     app->current_view = ViewMenu;
     view_dispatcher_switch_to_view(app->view_dispatcher, ViewMenu);
@@ -514,6 +606,11 @@ int32_t exposure_demo_app(void* p) {
     app->ibtn_key = ibutton_key_alloc(ibutton_protocols_get_max_data_size(app->protocols));
     ibutton_worker_start_thread(app->ibtn_worker);
 
+    app->rfid_dict = protocol_dict_alloc(lfrfid_protocols, LFRFIDProtocolMax);
+    app->rfid_worker = lfrfid_worker_alloc(app->rfid_dict);
+    app->rfid_proto = PROTOCOL_NO;
+    lfrfid_worker_start_thread(app->rfid_worker);
+
     app->view_dispatcher = view_dispatcher_alloc();
     app->submenu = submenu_alloc();
     app->widget = widget_alloc();
@@ -521,6 +618,7 @@ int32_t exposure_demo_app(void* p) {
 
     submenu_add_item(app->submenu, "Escanear mi material", MenuScan, submenu_cb, app);
     submenu_add_item(app->submenu, "Leer llave iButton (vivo)", MenuIButton, submenu_cb, app);
+    submenu_add_item(app->submenu, "Leer RFID 125kHz (vivo)", MenuRfid, submenu_cb, app);
     submenu_add_item(app->submenu, "Acerca de (uso autorizado)", MenuAbout, submenu_cb, app);
 
     view_dispatcher_add_view(app->view_dispatcher, ViewMenu, submenu_get_view(app->submenu));
@@ -536,10 +634,14 @@ int32_t exposure_demo_app(void* p) {
     view_dispatcher_run(app->view_dispatcher);
 
     finish_ibutton_capture(app);
+    finish_rfid_capture(app);
     ibutton_worker_stop_thread(app->ibtn_worker);
     ibutton_worker_free(app->ibtn_worker);
     ibutton_key_free(app->ibtn_key);
     ibutton_protocols_free(app->protocols);
+    lfrfid_worker_stop_thread(app->rfid_worker);
+    lfrfid_worker_free(app->rfid_worker);
+    protocol_dict_free(app->rfid_dict);
 
     view_dispatcher_remove_view(app->view_dispatcher, ViewMenu);
     view_dispatcher_remove_view(app->view_dispatcher, ViewResult);
