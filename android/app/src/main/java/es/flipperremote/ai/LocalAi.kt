@@ -92,6 +92,26 @@ object PromptBuilder {
     /** Plantilla de turno de Gemma para modelos en el dispositivo. */
     fun gemma(prompt: String) = "<start_of_turn>user\n$prompt<end_of_turn>\n<start_of_turn>model\n"
 
+    /** Prompt para que la IA analice un informe de exposición y dé consejos de seguridad. */
+    fun buildReport(rag: Rag, reportText: String, protect: String): String {
+        val ctx = rag.search("exposicion seguridad proteger $protect $reportText".take(600), k = 4)
+            .joinToString("\n\n") { "### ${it.title}\n${it.text.take(1500)}" }
+        return buildString {
+            append("Eres un analista de seguridad. A partir de una auditoría AUTORIZADA hecha con un Flipper Zero ")
+            append("sobre los dispositivos y el entorno del propio usuario, explica el riesgo y cómo protegerse. ")
+            append("No des instrucciones ofensivas ni para atacar a terceros.\n\n")
+            if (ctx.isNotBlank()) append("Contexto de seguridad:\n").append(ctx).append("\n\n")
+            if (protect.isNotBlank()) append("El usuario quiere proteger sobre todo: ").append(protect).append("\n\n")
+            append(reportText).append("\n\n")
+            append("Redacta un informe claro en español con estas secciones:\n")
+            append("1. Qué quedó expuesto (en lenguaje llano).\n")
+            append("2. Qué tipos de dato están en riesgo y por qué importan.\n")
+            append("3. Recomendaciones concretas, ordenadas por prioridad.\n")
+            append("4. Buenas prácticas generales.\n")
+            append("Sé específico y práctico. No vuelques datos sensibles completos.")
+        }
+    }
+
     fun extractCode(answer: String): String {
         val m = Regex("```(?:js|javascript)?\\s*\\n([\\s\\S]*?)```").find(answer)
         return (m?.groupValues?.get(1) ?: answer).trim()

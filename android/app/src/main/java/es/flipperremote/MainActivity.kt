@@ -40,6 +40,8 @@ import es.flipperremote.ai.AiSettings
 import es.flipperremote.ai.OllamaBackend
 import es.flipperremote.ai.OnDeviceAi
 import es.flipperremote.ai.PromptBuilder
+import es.flipperremote.audit.ExposureParser
+import es.flipperremote.audit.ExposureReport
 import es.flipperremote.ble.FlipperBle
 import es.flipperremote.fw.FirmwareUpdater
 import es.flipperremote.studio.Linter
@@ -115,7 +117,7 @@ class MainActivity : Activity() {
         root.addView(header)
 
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
-        listOf("Remoto", "Apps", "Firmware", "Estudio", "Info").forEach { name ->
+        listOf("Remoto", "Apps", "Firmware", "Estudio", "Auditoría", "Info").forEach { name ->
             nav.addView(button(name, small = true) { show(name) }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             })
@@ -230,6 +232,7 @@ class MainActivity : Activity() {
             "Apps" -> pageApps()
             "Firmware" -> pageFirmware()
             "Estudio" -> pageStudio()
+            "Auditoría" -> pageAudit()
             "Info" -> pageInfo()
         }
     }
@@ -678,6 +681,83 @@ class MainActivity : Activity() {
             .setItems(list.map { if (tools.isInRom(it)) "$it  (ROM)" else it }.toTypedArray()) { _, w ->
                 toolName?.setText(list[w]); toolCode?.setText(tools.load(list[w]))
             }.show()
+    }
+
+    // ================================================================ Auditoría / exposición
+
+    private fun pageAudit() {
+        content.addView(title("Demostrador de exposición"))
+        content.addView(text(
+            "Herramienta DEFENSIVA. Audita TUS dispositivos y tu entorno (o con permiso expreso) para ver qué datos quedan al alcance de un Flipper, y deja que la IA te aconseje cómo protegerlos. No la uses con datos de terceros sin consentimiento.",
+            12f, Color.rgb(255, 180, 120),
+        ))
+
+        content.addView(title("1. Capturar en el Flipper"))
+        content.addView(text("Abre en el Flipper la app de exposición del firmware (deja sus informes en ${ExposureParser.DIR}). Puedes lanzarla desde aquí:", 13f, Color.LTGRAY))
+        content.addView(row(
+            button("Abrir demostrador") { launch("exposure_demo") },
+            button("Ver en Remoto") { show("Remoto") },
+        ))
+
+        content.addView(title("2. Informes en la SD"))
+        val reports = ArrayList<ExposureReport>()
+        val listView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val protect = edit("¿Qué quieres proteger? (tarjetas, mandos del garaje, llaves...)")
+        val out = text("", 13f, Color.LTGRAY)
+
+        content.addView(button("Cargar informes del Flipper") {
+            task("Leer informes") {
+                reports.clear()
+                val entries = try { hub.api.list(ExposureParser.DIR) } catch (e: es.flipperremote.rpc.RpcException) {
+                    if (e.status == com.flipperdevices.protobuf.Flipper.CommandStatus.ERROR_STORAGE_NOT_EXIST) emptyList()
+                    else throw e
+                }
+                val files = entries.filter { !it.isDir && (it.name.endsWith(".json") || it.name.endsWith(".ndjson") || it.name.endsWith(".txt")) }
+                for (f in files) {
+                    val data = hub.api.readFile("${ExposureParser.DIR}/${f.name}")
+                    try { reports.add(ExposureParser.parse(f.name, data)) } catch (_: Exception) {}
+                }
+                withContext(Dispatchers.Main) {
+                    listView.removeAllViews()
+                    if (reports.isEmpty()) {
+                        listView.addView(text("No hay informes en ${ExposureParser.DIR}. Ejecuta primero la captura en el Flipper.", 13f, Color.GRAY))
+                    } else {
+                        reports.forEach { r ->
+                            val sev = r.severityCount()
+                            val line = "▸ ${r.source}  ·  ${r.findings.size} hallazgos" +
+                                (sev["high"]?.let { "  · $it graves" } ?: "")
+                            listView.addView(text(line, 14f).apply {
+                                setTextIsSelectable(false)
+                                setPadding(dp(4), dp(8), dp(4), dp(8))
+                                setOnClickListener { out.text = r.toPromptText() }
+                            })
+                        }
+                    }
+                }
+            }
+        })
+        content.addView(listView)
+
+        content.addView(title("3. Informe de seguridad (IA local)"))
+        content.addView(text("La IA analiza todos los informes cargados y te da consejos. Configúrala en la pestaña Estudio.", 12f, Color.GRAY))
+        content.addView(protect)
+        content.addView(button("Generar informe de seguridad") {
+            if (reports.isEmpty()) { toast("Carga primero los informes del Flipper"); return@button }
+            out.text = "Analizando… (en el móvil puede tardar 1-3 min)"
+            ui.launch {
+                try {
+                    val backend = withContext(Dispatchers.Default) { getAi() }
+                    val joined = reports.joinToString("\n\n") { it.toPromptText() }
+                    val p = PromptBuilder.buildReport(rag, joined, protect.text.toString().trim())
+                    val answer = withContext(Dispatchers.Default) { backend.generate(p, null) }
+                    out.text = answer.trim()
+                } catch (e: Exception) {
+                    out.text = "IA no disponible: ${e.message}\n\nActívala en Estudio > Configurar IA. Mientras tanto, abajo tienes el resumen de lo captado."
+                    if (reports.isNotEmpty()) out.append("\n\n" + reports.joinToString("\n\n") { it.toPromptText() })
+                }
+            }
+        })
+        content.addView(out)
     }
 
     // ================================================================ Info

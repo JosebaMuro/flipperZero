@@ -68,3 +68,13 @@ Escribe lo que necesitas ("leer RSSI", "menu submenu", "enviar infrarrojo") y la
 | "ERROR_APP_SYSTEM_LOCKED" | Hay otra app abierta en el Flipper: pulsa Cerrar app abierta. |
 | El script no arranca | Valida; revisa la consola del JS Runner en Remoto. Evita `=>`, clases y variables externas en callbacks. |
 | La IA tarda mucho | Normal en el móvil (1-3 min). Usa un modelo más pequeño u Ollama en el PC. |
+
+## 8. Auditoría (demostrador de exposición)
+
+Herramienta **defensiva**: sirve para ver qué datos de **tus** dispositivos y tu entorno quedan al alcance de un Flipper, y para que la IA te aconseje cómo protegerlos. Úsala solo con lo tuyo o con permiso expreso.
+
+1. **Capturar**: abre en el Flipper la app de exposición del firmware (botón "Abrir demostrador"). Haz que lea tu entorno; deja sus informes en `/ext/apps_data/exposure/`.
+2. **Cargar informes del Flipper**: la app descarga por Bluetooth los informes y los lista con el número de hallazgos y cuántos son graves. Toca uno para ver el detalle.
+3. **Informe de seguridad**: escribe qué quieres proteger (tarjetas, mando del garaje, llaves...) y pulsa **Generar informe de seguridad**. La IA local explica qué quedó expuesto, qué datos están en riesgo y qué hacer, ordenado por prioridad. Si no tienes IA configurada, verás igualmente el resumen de lo captado.
+
+Nada sale del móvil ni del Flipper: la captura queda en tu SD y el análisis corre en local.
