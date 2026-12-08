@@ -1,0 +1,93 @@
+name: Build Android flasher APK (M5StickC Plus2)
+
+# Compila el APK que flashea el M5StickC Plus2 por USB-OTG (protocolo ROM de la
+# ESP32 sobre usb-serial-for-android). Corre primero los tests del protocolo.
+#
+# - Sube el APK (debug, instalable) como artifact en cada push.
+# - Publica un Release al hacer push de un tag apk-v* (p. ej. apk-v1.0.0).
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/esp32-flasher-apk.yml"
+      - "esp32/flasher-app/**"
+    tags: ["apk-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: esp32/flasher-app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar paquetes del SDK
+        run: yes | sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null || true
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Tests del protocolo (SLIP / flash)
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Compilar APK (debug, instalable)
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Recoger APK
+        working-directory: .
+        run: |
+          set -e
+          mkdir -p out-apk
+          cp esp32/flasher-app/app/build/outputs/apk/debug/app-debug.apk \
+             out-apk/BruceFlasher-m5stickc-plus2.apk
+          sha256sum out-apk/*.apk | tee out-apk/SHA256SUMS.txt
+          ls -la out-apk/
+
+      - name: Subir artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bruce-flasher-apk
+          path: out-apk/*
+          if-no-files-found: error
+
+      - name: Publicar Release (solo en tags apk-v*)
+        if: startsWith(github.ref, 'refs/tags/apk-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out-apk/*
+          generate_release_notes: false
+          body: |
+            ## Bruce Flasher (Android, USB-OTG) — ${{ github.ref_name }}
+
+            APK para flashear el **M5StickC Plus2** desde un movil Android por
+            **USB-OTG**, sin PC. Implementa el protocolo del ROM bootloader de la
+            ESP32 sobre `usb-serial-for-android` (reconoce el CH9102 del stick).
+
+            ### Uso
+            1. Instala el APK (permite "origenes desconocidos").
+            2. Conecta el stick al movil con un cable/adaptador **USB-OTG**.
+            3. Pulsa **Descargar ultimo firmware Bruce** (o **Elegir .bin**).
+            4. Pulsa **Flashear por OTG** y acepta el permiso USB.
+
+            Es un APK *debug* (firmado con la clave de depuracion) para poder
+            instalarlo directamente. Si el movil no entra en modo descarga,
+            prueba otro cable OTG o reinicia el stick y reintenta.
