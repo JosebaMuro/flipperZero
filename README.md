@@ -156,4 +156,14 @@ cp ../flipperzero/config/fbt_options_local.py .
 config/fbt_options_local.py   Configuración de build (eficiencia + set de apps)
 .github/workflows/build.yml   CI: clona Momentum, compila y publica Release
 docs/                         Documentación (usuario, técnica, dossier RAG)
+esp32/                        Rama ESP32: firmware Bruce + flasher OTG para el
+                              M5StickC Plus2 (ver esp32/README.md)
 ```
+
+## Rama ESP32 (M5StickC Plus2)
+
+La parte **WiFi/ESP32** del arsenal vive en [`esp32/`](esp32/): firmware
+**Bruce** para el **M5StickC Plus2** compilado en Actions, un **APK** para
+flashearlo por **USB-OTG** desde el móvil, y flujos de auditoría en JavaScript.
+Pensado para administradores de redes y sistemas domóticos que auditan su propia
+infraestructura.
