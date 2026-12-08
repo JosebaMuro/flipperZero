@@ -2,14 +2,14 @@
  * @file exposure_demo.c
  * @brief Exposure Demo — demostrador DEFENSIVO de exposicion de datos.
  *
- * Recorre el material que el usuario ya ha leido/guardado con las apps de
- * fabrica del Flipper (NFC, RFID 125k, Sub-GHz, IR, iButton) en su SD, clasifica
- * que tipo de dato expone cada uno y su severidad, y genera un informe JSON
- * estructurado en /ext/apps_data/exposure_demo/<timestamp>.json para que la IA
- * del APK lo analice y de consejos de proteccion.
+ * Dos modos, ambos escriben a un informe JSON por sesion en
+ * /ext/apps_data/exposure_demo/<timestamp>.json para que la IA del APK lo
+ * analice y de consejos de proteccion:
+ *   1) Inventario de material ya guardado en la SD (NFC/RFID125/SubGHz/IR/iButton).
+ *   2) Captura EN VIVO de una llave iButton con el lector de fabrica.
  *
- * ENCUADRE: uso AUTORIZADO. Pensado para auditar el PROPIO material/entorno del
- * usuario (o un test con permiso), no para captar datos de terceros.
+ * ENCUADRE: uso AUTORIZADO. Para auditar el PROPIO material/entorno del usuario
+ * (o un test con permiso), no para captar datos de terceros.
  */
 
 #include <furi.h>
@@ -19,7 +19,11 @@
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
 #include <gui/modules/widget.h>
+#include <gui/modules/popup.h>
 #include <storage/storage.h>
+#include <ibutton/ibutton_worker.h>
+#include <ibutton/ibutton_key.h>
+#include <ibutton/ibutton_protocols.h>
 
 #define TAG "ExposureDemo"
 #define OUT_DIR "/ext/apps_data/exposure_demo"
@@ -28,25 +32,42 @@
 typedef enum {
     ViewMenu,
     ViewResult,
+    ViewCapture,
 } ViewId;
 
 typedef enum {
     MenuScan,
+    MenuIButton,
     MenuAbout,
 } MenuId;
+
+typedef enum {
+    EventIButtonRead = 1,
+} CustomEvent;
 
 typedef struct {
     ViewDispatcher* view_dispatcher;
     Submenu* submenu;
     Widget* widget;
+    Popup* popup;
     Storage* storage;
+
+    iButtonProtocols* protocols;
+    iButtonWorker* ibtn_worker;
+    iButtonKey* ibtn_key;
+
+    ViewId current_view;
+    char session_fname[32];
+    char session_ts[32];
+    FuriString* findings; // objetos JSON unidos por ",\n"
+    int count;
+    int max_sev; // -1 none, 0 low, 1 med, 2 high
 } App;
 
-// Carpetas de fabrica donde las apps guardan material, con su canal del esquema.
 typedef struct {
     const char* dir;
     const char* ext;
-    const char* source; // enum del esquema
+    const char* source;
 } ScanDir;
 
 static const ScanDir kScanDirs[] = {
@@ -57,7 +78,8 @@ static const ScanDir kScanDirs[] = {
     {"/ext/ibutton", ".ibtn", "ibutton"},
 };
 
-// Lee hasta READ_CHUNK bytes de un fichero en un FuriString.
+/* ------------------------------ util ------------------------------ */
+
 static bool read_head(Storage* storage, const char* path, FuriString* out) {
     File* f = storage_file_alloc(storage);
     bool ok = false;
@@ -77,7 +99,6 @@ static bool read_head(Storage* storage, const char* path, FuriString* out) {
     return ok;
 }
 
-// Extrae el valor de una linea "Clave: valor" del contenido del fichero.
 static void extract(const FuriString* content, const char* key, FuriString* value) {
     furi_string_reset(value);
     FuriString* needle = furi_string_alloc_printf("%s: ", key);
@@ -94,7 +115,6 @@ static void extract(const FuriString* content, const char* key, FuriString* valu
     furi_string_free(needle);
 }
 
-// Escapa comillas/backslash para JSON.
 static void json_escape(const FuriString* in, FuriString* out) {
     furi_string_reset(out);
     size_t n = furi_string_size(in);
@@ -111,13 +131,72 @@ static void json_escape(const FuriString* in, FuriString* out) {
     }
 }
 
-// Clasifica un fichero y escribe su objeto JSON "finding" en 'out'.
-// Devuelve una severidad: 0 low, 1 med, 2 high (para el resumen).
-static int classify(
-    Storage* storage,
-    const ScanDir* sd,
-    const char* fullpath,
-    FuriString* out) {
+static const char* sev_name(int sev) {
+    return sev == 2 ? "high" : (sev == 1 ? "med" : (sev == 0 ? "low" : "none"));
+}
+
+/* --------------------- construccion del informe --------------------- */
+
+// Escribe el JSON completo de la sesion (regenerado en cada guardado).
+static void write_report(App* app) {
+    DateTime dt;
+    furi_hal_rtc_get_datetime(&dt);
+    char now[32];
+    snprintf(
+        now,
+        sizeof(now),
+        "%04u-%02u-%02uT%02u:%02u:%02uZ",
+        dt.year,
+        dt.month,
+        dt.day,
+        dt.hour,
+        dt.minute,
+        dt.second);
+
+    FuriString* json = furi_string_alloc();
+    furi_string_printf(
+        json,
+        "{\n"
+        "  \"version\": 1,\n"
+        "  \"device\": \"Flipper Zero\",\n"
+        "  \"firmware\": \"Momentum Lean Audit v0.1.0\",\n"
+        "  \"captured_at\": \"%s\",\n"
+        "  \"scope_ack\": \"self_audit_or_authorized_test\",\n"
+        "  \"summary\": \"%d elementos; max severidad: %s\",\n"
+        "  \"findings\": [\n%s\n  ]\n"
+        "}\n",
+        now,
+        app->count,
+        sev_name(app->max_sev),
+        furi_string_get_cstr(app->findings));
+
+    storage_common_mkdir(app->storage, "/ext/apps_data");
+    storage_common_mkdir(app->storage, OUT_DIR);
+
+    FuriString* path = furi_string_alloc_printf("%s/%s", OUT_DIR, app->session_fname);
+    File* f = storage_file_alloc(app->storage);
+    if(storage_file_open(f, furi_string_get_cstr(path), FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        storage_file_write(f, furi_string_get_cstr(json), furi_string_size(json));
+    }
+    storage_file_close(f);
+    storage_file_free(f);
+    furi_string_free(path);
+    furi_string_free(json);
+}
+
+// Anade un objeto finding ya formateado y reescribe el informe.
+static void add_finding(App* app, const FuriString* obj, int sev) {
+    if(app->count > 0) furi_string_cat_str(app->findings, ",\n");
+    furi_string_cat(app->findings, obj);
+    app->count++;
+    if(sev > app->max_sev) app->max_sev = sev;
+    write_report(app);
+}
+
+/* --------------------- inventario de dumps --------------------- */
+
+static int classify(App* app, const ScanDir* sd, const char* fullpath, FuriString* out) {
+    Storage* storage = app->storage;
     FuriString* content = furi_string_alloc();
     read_head(storage, fullpath, content);
 
@@ -126,36 +205,28 @@ static int classify(
     FuriString* reveals = furi_string_alloc();
     FuriString* categories = furi_string_alloc();
     FuriString* attacks = furi_string_alloc();
-    int severity = 1; // med por defecto
-    bool clonable = false;
-
     FuriString* v1 = furi_string_alloc();
     FuriString* v2 = furi_string_alloc();
+    int severity = 1;
+    bool clonable = false;
 
     if(strcmp(sd->source, "nfc") == 0) {
         extract(content, "Device type", v1);
         extract(content, "UID", v2);
         furi_string_printf(data_type, "Etiqueta NFC %s", furi_string_get_cstr(v1));
         furi_string_printf(
-            detail,
-            "Device type: %s; UID: %s",
-            furi_string_get_cstr(v1),
-            furi_string_get_cstr(v2));
-        furi_string_set(reveals, "Identificador unico de la tarjeta y su tecnologia; puede permitir clonado del UID.");
+            detail, "Device type: %s; UID: %s", furi_string_get_cstr(v1), furi_string_get_cstr(v2));
+        furi_string_set(
+            reveals, "Identificador unico de la tarjeta y su tecnologia; puede permitir clonado del UID.");
         furi_string_set(categories, "\"identifier\",\"access_credential\"");
         furi_string_set(attacks, "\"Clonado del UID a tarjeta magic\"");
         clonable = true;
-        severity = (furi_string_search_str(content, "Mifare Classic", 0) != FURI_STRING_FAILURE ||
-                    furi_string_search_str(content, "MIFARE Classic", 0) != FURI_STRING_FAILURE)
-                       ? 2
-                       : 1;
-        if(severity == 2)
-            furi_string_cat_str(attacks, ",\"Volcado de sectores con mfkey si el lector revela nonces\"");
+        severity = (furi_string_search_str(content, "ifare Classic", 0) != FURI_STRING_FAILURE) ? 2 : 1;
     } else if(strcmp(sd->source, "lfrfid") == 0) {
         extract(content, "Key type", v1);
         furi_string_printf(data_type, "RFID 125kHz %s", furi_string_get_cstr(v1));
         furi_string_printf(detail, "Protocolo: %s", furi_string_get_cstr(v1));
-        furi_string_set(reveals, "ID de la tarjeta de proximidad 125kHz; se clona facilmente a un T5577.");
+        furi_string_set(reveals, "ID de tarjeta de proximidad 125kHz; se clona facilmente a un T5577.");
         furi_string_set(categories, "\"identifier\",\"access_credential\"");
         furi_string_set(attacks, "\"Clonado a T5577\"");
         clonable = true;
@@ -164,15 +235,9 @@ static int classify(
         extract(content, "Protocol", v1);
         extract(content, "Frequency", v2);
         furi_string_printf(
-            data_type,
-            "Senal Sub-GHz %s @ %s",
-            furi_string_get_cstr(v1),
-            furi_string_get_cstr(v2));
+            data_type, "Senal Sub-GHz %s @ %s", furi_string_get_cstr(v1), furi_string_get_cstr(v2));
         furi_string_printf(
-            detail,
-            "Protocol: %s; Frequency: %s",
-            furi_string_get_cstr(v1),
-            furi_string_get_cstr(v2));
+            detail, "Protocol: %s; Frequency: %s", furi_string_get_cstr(v1), furi_string_get_cstr(v2));
         furi_string_set(reveals, "Mando/telemando capturado; si es de codigo fijo permite replay.");
         furi_string_set(categories, "\"identifier\",\"telemetry\"");
         furi_string_set(attacks, "\"Replay de la senal capturada\"");
@@ -197,14 +262,12 @@ static int classify(
         severity = 2;
     }
 
-    const char* sev_str = severity == 2 ? "high" : (severity == 1 ? "med" : "low");
-
     FuriString* e_dt = furi_string_alloc();
     FuriString* e_detail = furi_string_alloc();
     json_escape(data_type, e_dt);
     json_escape(detail, e_detail);
 
-    furi_string_cat_printf(
+    furi_string_printf(
         out,
         "    {\n"
         "      \"source\": \"%s\",\n"
@@ -220,7 +283,7 @@ static int classify(
         "    }",
         sd->source,
         furi_string_get_cstr(e_dt),
-        sev_str,
+        sev_name(severity),
         furi_string_get_cstr(e_detail),
         fullpath,
         furi_string_get_cstr(reveals),
@@ -241,153 +304,185 @@ static int classify(
     return severity;
 }
 
-// Recorre las carpetas, construye el JSON y lo guarda. Devuelve nº de findings.
-static int run_scan(App* app, FuriString* out_path, int* max_sev) {
-    Storage* storage = app->storage;
-    FuriString* findings = furi_string_alloc();
-    int count = 0;
-    *max_sev = -1;
-
+static int run_inventory(App* app) {
+    int added = 0;
     char name[128];
     FileInfo info;
+    FuriString* obj = furi_string_alloc();
     for(size_t d = 0; d < COUNT_OF(kScanDirs); d++) {
         const ScanDir* sd = &kScanDirs[d];
-        File* dir = storage_file_alloc(storage);
+        File* dir = storage_file_alloc(app->storage);
         if(storage_dir_open(dir, sd->dir)) {
             while(storage_dir_read(dir, &info, name, sizeof(name))) {
                 if(info.flags & FSF_DIRECTORY) continue;
                 size_t len = strlen(name);
                 size_t elen = strlen(sd->ext);
                 if(len <= elen || strcasecmp(name + len - elen, sd->ext) != 0) continue;
-
                 FuriString* full = furi_string_alloc_printf("%s/%s", sd->dir, name);
-                if(count > 0) furi_string_cat_str(findings, ",\n");
-                int sev = classify(storage, sd, furi_string_get_cstr(full), findings);
-                if(sev > *max_sev) *max_sev = sev;
-                count++;
+                int sev = classify(app, sd, furi_string_get_cstr(full), obj);
+                add_finding(app, obj, sev);
+                added++;
                 furi_string_free(full);
             }
         }
         storage_dir_close(dir);
         storage_file_free(dir);
     }
-
-    // Timestamp ISO-8601
-    DateTime dt;
-    furi_hal_rtc_get_datetime(&dt);
-    char ts[32];
-    snprintf(
-        ts,
-        sizeof(ts),
-        "%04u-%02u-%02uT%02u:%02u:%02uZ",
-        dt.year,
-        dt.month,
-        dt.day,
-        dt.hour,
-        dt.minute,
-        dt.second);
-
-    const char* max_sev_str =
-        *max_sev == 2 ? "high" : (*max_sev == 1 ? "med" : (*max_sev == 0 ? "low" : "none"));
-
-    FuriString* json = furi_string_alloc();
-    furi_string_printf(
-        json,
-        "{\n"
-        "  \"version\": 1,\n"
-        "  \"device\": \"Flipper Zero\",\n"
-        "  \"firmware\": \"Momentum Lean Audit v0.1.0\",\n"
-        "  \"captured_at\": \"%s\",\n"
-        "  \"scope_ack\": \"self_audit_or_authorized_test\",\n"
-        "  \"summary\": \"%d elementos; max severidad: %s\",\n"
-        "  \"findings\": [\n%s\n  ]\n"
-        "}\n",
-        ts,
-        count,
-        max_sev_str,
-        furi_string_get_cstr(findings));
-
-    // Asegura carpeta de salida y escribe
-    storage_common_mkdir(storage, "/ext/apps_data");
-    storage_common_mkdir(storage, OUT_DIR);
-    char fname[64];
-    snprintf(
-        fname,
-        sizeof(fname),
-        "%04u%02u%02u_%02u%02u%02u.json",
-        dt.year,
-        dt.month,
-        dt.day,
-        dt.hour,
-        dt.minute,
-        dt.second);
-    furi_string_printf(out_path, "%s/%s", OUT_DIR, fname);
-
-    File* f = storage_file_alloc(storage);
-    if(storage_file_open(f, furi_string_get_cstr(out_path), FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
-        storage_file_write(f, furi_string_get_cstr(json), furi_string_size(json));
-    }
-    storage_file_close(f);
-    storage_file_free(f);
-
-    furi_string_free(json);
-    furi_string_free(findings);
-    return count;
+    furi_string_free(obj);
+    return added;
 }
 
-static void show_result(App* app, int count, const char* path, int max_sev) {
+/* --------------------- vistas --------------------- */
+
+static void show_text(App* app, const char* text) {
     widget_reset(app->widget);
-    const char* sev_str =
-        max_sev == 2 ? "ALTA" : (max_sev == 1 ? "MEDIA" : (max_sev == 0 ? "BAJA" : "-"));
-    FuriString* txt = furi_string_alloc();
-    if(count > 0) {
-        furi_string_printf(
-            txt,
-            "%d elementos auditados\nSeveridad max: %s\n\nInforme guardado en:\n%s\n\nPasalo al APK para el analisis.",
-            count,
-            sev_str,
-            path);
-    } else {
-        furi_string_set(
-            txt,
-            "No se encontro material guardado en /ext/nfc, /ext/lfrfid, /ext/subghz, /ext/infrared ni /ext/ibutton.\n\nLee primero tus tarjetas/llaves con las apps de fabrica y vuelve.");
-    }
-    widget_add_text_scroll_element(
-        app->widget, 0, 0, 128, 64, furi_string_get_cstr(txt));
-    furi_string_free(txt);
+    widget_add_text_scroll_element(app->widget, 0, 0, 128, 64, text);
+    app->current_view = ViewResult;
     view_dispatcher_switch_to_view(app->view_dispatcher, ViewResult);
 }
+
+static void show_result_counts(App* app) {
+    FuriString* txt = furi_string_alloc();
+    furi_string_printf(
+        txt,
+        "Sesion: %d elementos\nSeveridad max: %s\n\nInforme:\n%s/%s\n\nPasalo al APK para el analisis.",
+        app->count,
+        app->max_sev == 2 ? "ALTA" : (app->max_sev == 1 ? "MEDIA" : (app->max_sev == 0 ? "BAJA" : "-")),
+        OUT_DIR,
+        app->session_fname);
+    show_text(app, furi_string_get_cstr(txt));
+    furi_string_free(txt);
+}
+
+/* --------------------- captura iButton en vivo --------------------- */
+
+static void ibtn_read_cb(void* context) {
+    App* app = context;
+    view_dispatcher_send_custom_event(app->view_dispatcher, EventIButtonRead);
+}
+
+static void start_ibutton_capture(App* app) {
+    popup_reset(app->popup);
+    popup_set_header(app->popup, "Lectura iButton", 64, 10, AlignCenter, AlignTop);
+    popup_set_text(
+        app->popup, "Acerca TU llave\na los pines (uso\nautorizado)", 64, 30, AlignCenter, AlignTop);
+    app->current_view = ViewCapture;
+    view_dispatcher_switch_to_view(app->view_dispatcher, ViewCapture);
+
+    ibutton_key_reset(app->ibtn_key);
+    ibutton_worker_read_set_callback(app->ibtn_worker, ibtn_read_cb, app);
+    ibutton_worker_read_start(app->ibtn_worker, app->ibtn_key);
+}
+
+static void finish_ibutton_capture(App* app) {
+    ibutton_worker_stop(app->ibtn_worker);
+}
+
+static void handle_ibutton_read(App* app) {
+    finish_ibutton_capture(app);
+    if(!ibutton_protocols_is_valid(app->protocols, app->ibtn_key)) {
+        show_text(app, "No se pudo leer una llave valida.\n\nPulsa atras y reintenta.");
+        return;
+    }
+    iButtonProtocolId pid = ibutton_key_get_protocol_id(app->ibtn_key);
+    FuriString* brief = furi_string_alloc();
+    ibutton_protocols_render_brief_data(app->protocols, app->ibtn_key, brief);
+
+    FuriString* data_type = furi_string_alloc_printf(
+        "Llave iButton %s %s",
+        ibutton_protocols_get_manufacturer(app->protocols, pid),
+        ibutton_protocols_get_name(app->protocols, pid));
+    FuriString* detail = furi_string_alloc_printf(
+        "%s %s; %s",
+        ibutton_protocols_get_manufacturer(app->protocols, pid),
+        ibutton_protocols_get_name(app->protocols, pid),
+        furi_string_get_cstr(brief));
+
+    FuriString* e_dt = furi_string_alloc();
+    FuriString* e_detail = furi_string_alloc();
+    json_escape(data_type, e_dt);
+    json_escape(detail, e_detail);
+
+    FuriString* obj = furi_string_alloc();
+    furi_string_printf(
+        obj,
+        "    {\n"
+        "      \"source\": \"ibutton\",\n"
+        "      \"data_type\": \"%s\",\n"
+        "      \"severity\": \"high\",\n"
+        "      \"detail\": \"%s\",\n"
+        "      \"raw_ref\": null,\n"
+        "      \"capture\": \"live_read\",\n"
+        "      \"reveals\": \"Llave de contacto leida en vivo; se clona a una llave en blanco con facilidad.\",\n"
+        "      \"data_categories\": [\"identifier\",\"access_credential\"],\n"
+        "      \"clonable\": true,\n"
+        "      \"attack_examples\": [\"Clonado de la llave iButton a un blank\"]\n"
+        "    }",
+        furi_string_get_cstr(e_dt),
+        furi_string_get_cstr(e_detail));
+    add_finding(app, obj, 2);
+
+    FuriString* msg = furi_string_alloc_printf(
+        "Leida: %s %s\n%s\n\nAnadida al informe (severidad ALTA).\nPulsa atras.",
+        ibutton_protocols_get_manufacturer(app->protocols, pid),
+        ibutton_protocols_get_name(app->protocols, pid),
+        furi_string_get_cstr(brief));
+    show_text(app, furi_string_get_cstr(msg));
+
+    furi_string_free(msg);
+    furi_string_free(obj);
+    furi_string_free(e_dt);
+    furi_string_free(e_detail);
+    furi_string_free(data_type);
+    furi_string_free(detail);
+    furi_string_free(brief);
+}
+
+/* --------------------- callbacks --------------------- */
 
 static void submenu_cb(void* context, uint32_t index) {
     App* app = context;
     if(index == MenuScan) {
-        FuriString* path = furi_string_alloc();
-        int max_sev = -1;
-        int count = run_scan(app, path, &max_sev);
-        show_result(app, count, furi_string_get_cstr(path), max_sev);
-        furi_string_free(path);
+        int n = run_inventory(app);
+        if(n == 0 && app->count == 0) {
+            show_text(
+                app,
+                "No hay material guardado en /ext/nfc, /ext/lfrfid, /ext/subghz, /ext/infrared ni /ext/ibutton.\n\nLee primero tus tarjetas/llaves con las apps de fabrica, o usa la lectura en vivo.");
+        } else {
+            show_result_counts(app);
+        }
+    } else if(index == MenuIButton) {
+        start_ibutton_capture(app);
     } else if(index == MenuAbout) {
-        widget_reset(app->widget);
-        widget_add_text_scroll_element(
-            app->widget,
-            0,
-            0,
-            128,
-            64,
-            "Exposure Demo\n\nAuditoria DEFENSIVA de tu propio material. Inventaria que exponen tus lecturas guardadas y genera un informe para la IA del APK.\n\nUso autorizado: solo material propio o con permiso.");
-        view_dispatcher_switch_to_view(app->view_dispatcher, ViewResult);
+        show_text(
+            app,
+            "Exposure Demo\n\nAuditoria DEFENSIVA de tu propia exposicion. Inventaria lo guardado y lee en vivo, y genera un informe para la IA del APK.\n\nUso autorizado: solo material propio o con permiso.");
     }
 }
 
-static uint32_t result_back_cb(void* context) {
-    UNUSED(context);
-    return ViewMenu;
+static bool custom_event_cb(void* context, uint32_t event) {
+    App* app = context;
+    if(event == EventIButtonRead) {
+        handle_ibutton_read(app);
+        return true;
+    }
+    return false;
 }
 
-static uint32_t menu_exit_cb(void* context) {
-    UNUSED(context);
-    return VIEW_NONE;
+static bool navigation_cb(void* context) {
+    App* app = context;
+    if(app->current_view == ViewMenu) {
+        return false; // salir de la app
+    }
+    if(app->current_view == ViewCapture) {
+        finish_ibutton_capture(app);
+    }
+    app->current_view = ViewMenu;
+    view_dispatcher_switch_to_view(app->view_dispatcher, ViewMenu);
+    return true;
 }
+
+/* --------------------- entry point --------------------- */
 
 int32_t exposure_demo_app(void* p) {
     UNUSED(p);
@@ -396,30 +491,67 @@ int32_t exposure_demo_app(void* p) {
     app->storage = furi_record_open(RECORD_STORAGE);
     Gui* gui = furi_record_open(RECORD_GUI);
 
+    app->findings = furi_string_alloc();
+    app->count = 0;
+    app->max_sev = -1;
+    app->current_view = ViewMenu;
+
+    DateTime dt;
+    furi_hal_rtc_get_datetime(&dt);
+    snprintf(
+        app->session_fname,
+        sizeof(app->session_fname),
+        "%04u%02u%02u_%02u%02u%02u.json",
+        dt.year,
+        dt.month,
+        dt.day,
+        dt.hour,
+        dt.minute,
+        dt.second);
+
+    app->protocols = ibutton_protocols_alloc();
+    app->ibtn_worker = ibutton_worker_alloc(app->protocols);
+    app->ibtn_key = ibutton_key_alloc(ibutton_protocols_get_max_data_size(app->protocols));
+    ibutton_worker_start_thread(app->ibtn_worker);
+
     app->view_dispatcher = view_dispatcher_alloc();
     app->submenu = submenu_alloc();
     app->widget = widget_alloc();
+    app->popup = popup_alloc();
 
     submenu_add_item(app->submenu, "Escanear mi material", MenuScan, submenu_cb, app);
+    submenu_add_item(app->submenu, "Leer llave iButton (vivo)", MenuIButton, submenu_cb, app);
     submenu_add_item(app->submenu, "Acerca de (uso autorizado)", MenuAbout, submenu_cb, app);
 
     view_dispatcher_add_view(app->view_dispatcher, ViewMenu, submenu_get_view(app->submenu));
     view_dispatcher_add_view(app->view_dispatcher, ViewResult, widget_get_view(app->widget));
+    view_dispatcher_add_view(app->view_dispatcher, ViewCapture, popup_get_view(app->popup));
 
-    view_set_previous_callback(submenu_get_view(app->submenu), menu_exit_cb);
-    view_set_previous_callback(widget_get_view(app->widget), result_back_cb);
+    view_dispatcher_set_event_callback_context(app->view_dispatcher, app);
+    view_dispatcher_set_custom_event_callback(app->view_dispatcher, custom_event_cb);
+    view_dispatcher_set_navigation_event_callback(app->view_dispatcher, navigation_cb);
 
     view_dispatcher_attach_to_gui(app->view_dispatcher, gui, ViewDispatcherTypeFullscreen);
     view_dispatcher_switch_to_view(app->view_dispatcher, ViewMenu);
     view_dispatcher_run(app->view_dispatcher);
 
+    finish_ibutton_capture(app);
+    ibutton_worker_stop_thread(app->ibtn_worker);
+    ibutton_worker_free(app->ibtn_worker);
+    ibutton_key_free(app->ibtn_key);
+    ibutton_protocols_free(app->protocols);
+
     view_dispatcher_remove_view(app->view_dispatcher, ViewMenu);
     view_dispatcher_remove_view(app->view_dispatcher, ViewResult);
+    view_dispatcher_remove_view(app->view_dispatcher, ViewCapture);
     submenu_free(app->submenu);
     widget_free(app->widget);
+    popup_free(app->popup);
     view_dispatcher_free(app->view_dispatcher);
+
     furi_record_close(RECORD_GUI);
     furi_record_close(RECORD_STORAGE);
+    furi_string_free(app->findings);
     free(app);
     return 0;
 }
