@@ -2,13 +2,18 @@ name: Build firmware
 
 # Compila el firmware Momentum "Lean Audit" usando el toolchain OFICIAL de
 # Flipper (fbt lo descarga solo en el runner). Sube el .tgz como artifact en
-# cada push, y publica un Release cuando se hace push de un tag v*.
+# cada push de rama. El Release de los tags v* lo publica release.yml (Release
+# unificado: Flipper + M5StickC Plus2 + APK), que llama a este workflow.
 
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      faps_count:
+        description: "Numero de FAPs compiladas en el build"
+        value: ${{ jobs.build.outputs.faps_count }}
 
 permissions:
   contents: write
@@ -22,6 +27,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      faps_count: ${{ steps.pack.outputs.faps_count }}
     steps:
       - name: Checkout harness (este repo)
         uses: actions/checkout@v4
@@ -84,31 +91,3 @@ jobs:
           name: momentum-lean-audit
           path: out/*
           if-no-files-found: error
-
-      - name: Publicar Release (solo en tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: out/*
-          generate_release_notes: false
-          body: |
-            ## Momentum "Lean Audit" — ${{ github.ref_name }}
-
-            Firmware Momentum para Flipper Zero compilado en modo eficiente
-            (`DEBUG=0 COMPACT=1`, stack BLE light) con un set de herramientas de
-            auditoría basado **solo en los periféricos de fábrica** (sin ESP32/WiFi
-            ni NRF24). FAPs incluidas en este build: **${{ steps.pack.outputs.faps_count }}**.
-
-            Base: `${{ env.MOMENTUM_REPO }}` @ `${{ env.MOMENTUM_REF }}`.
-
-            ### Cómo instalar
-            - **qFlipper / app móvil:** instala `flipper-z-f7-update-*.tgz`.
-            - **Web updater:** https://lab.flipper.net/ → Install from file → el `.tgz`.
-            - **USB DFU (recuperación):** flashea `flipper-z-f7-full-*.dfu`.
-
-            ### Uso previsto
-            Pentesting **autorizado** de sistemas automatizados. No incluye funciones
-            pensadas para saltar seguridad ni DoS.
-
-            ⚠️ Instalar firmware custom puede anular la garantía. Haz copia de tus
-            datos de la SD antes de actualizar.

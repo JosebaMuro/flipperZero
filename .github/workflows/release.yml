@@ -1,0 +1,110 @@
+name: Release unificado (Flipper + M5StickC Plus2 + APK)
+
+# Un solo tag v* (p. ej. v1.0.0) => un unico Release de GitHub con:
+#   1. Firmware Momentum "Lean Audit" del Flipper Zero (.tgz / .dfu / resources / SDK)
+#   2. Firmware Bruce del M5StickC Plus2 (Bruce-m5stack-cplus2.bin, se escribe en 0x0)
+#   3. APK flasher USB-OTG para Android (BruceFlasher-m5stickc-plus2.apk)
+#
+# Los tres builds corren EN PARALELO (cada uno en su propio runner) llamando a
+# los workflows existentes como reutilizables, asi que el tiempo total es el del
+# build mas largo (el del Flipper), no la suma. Cuando los tres terminan en verde,
+# el job "release" junta los binarios y publica el Release.
+#
+# Tambien se ejecuta (sin publicar) al tocar este fichero en una rama, para
+# comprobar que los tres builds y la recogida de binarios funcionan.
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    paths:
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  flipper:
+    name: Flipper Zero (Momentum)
+    uses: ./.github/workflows/build.yml
+
+  m5stickc:
+    name: M5StickC Plus2 (Bruce)
+    uses: ./.github/workflows/esp32-m5stickc-plus2.yml
+
+  apk:
+    name: APK flasher OTG
+    uses: ./.github/workflows/esp32-flasher-apk.yml
+
+  release:
+    name: Juntar binarios y publicar Release
+    needs: [flipper, m5stickc, apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar los tres artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Juntar en una carpeta + SHA256SUMS unico
+        run: |
+          set -e
+          mkdir -p release
+          cp artifacts/momentum-lean-audit/*      release/
+          cp artifacts/bruce-m5stickc-plus2/*.bin release/
+          cp artifacts/bruce-flasher-apk/*.apk    release/
+          cd release
+          sha256sum * | tee SHA256SUMS.txt
+          echo "== Binarios del Release =="
+          ls -la
+          # Si falta alguno de los tres, fallar antes de publicar nada.
+          ls flipper-z-f7-update-*.tgz Bruce-m5stack-cplus2.bin BruceFlasher-m5stickc-plus2.apk
+
+      - name: Subir paquete combinado (para comprobarlo sin Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-unificado
+          path: release/*
+          if-no-files-found: error
+
+      - name: Publicar Release (solo en tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: false
+          body: |
+            ## Arsenal de auditoria — ${{ github.ref_name }}
+
+            Release unificado con los tres binarios del proyecto, compilados del
+            mismo commit (`${{ github.sha }}`).
+
+            | Dispositivo | Fichero | Como instalar |
+            |---|---|---|
+            | **Flipper Zero** | `flipper-z-f7-update-*.tgz` | qFlipper, app movil o https://lab.flipper.net/ → Install from file |
+            | Flipper Zero (recuperacion) | `flipper-z-f7-full-*.dfu` | Flasheo USB DFU |
+            | **M5StickC Plus2** | `Bruce-m5stack-cplus2.bin` | Con el APK de abajo por USB-OTG, esptool-js o M5Burner, en la direccion **0x0** |
+            | **Android** | `BruceFlasher-m5stickc-plus2.apk` | Instalar (origenes desconocidos) y flashear el stick por USB-OTG |
+
+            Tambien: `flipper-z-f7-resources.tgz` (recursos para la SD),
+            `flipper-z-f7-sdk-*.zip` (SDK para ufbt) y `SHA256SUMS.txt`.
+
+            ### Flipper Zero — Momentum "Lean Audit"
+            Modo eficiente (`DEBUG=0 COMPACT=1`, stack BLE light), arsenal de
+            auditoria con **${{ needs.flipper.outputs.faps_count }} FAPs**.
+
+            ### M5StickC Plus2 — Bruce
+            Multitool WiFi / BLE / IR / RF / red con menu en pantalla, para
+            administradores de redes y domotica que auditan su propia infraestructura.
+
+            ### APK flasher OTG
+            1. Instala el APK. 2. Conecta el stick con cable/adaptador USB-OTG.
+            3. **Descargar ultimo firmware Bruce** (o **Elegir .bin**). 4. **Flashear por OTG**.
+
+            ### Uso previsto
+            Auditoria de seguridad **autorizada** sobre equipos y redes **propios**,
+            con consentimiento.
+
+            ⚠️ Instalar firmware custom puede anular la garantia. Haz copia de tus
+            datos antes de actualizar o flashear.

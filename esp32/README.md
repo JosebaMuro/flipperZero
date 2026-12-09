@@ -29,8 +29,10 @@ escribe en **0x0**). Es la versión **completa** de Bruce (no *LITE*): trae toda
 sus herramientas.
 
 - **Build por push:** el `.bin` queda como *artifact* de la Action.
-- **Release:** Joseba crea un tag `esp32-v*` desde la web (p. ej. `esp32-v0.1.0`)
-  y el workflow publica el Release con el `.bin`.
+- **Release unificado:** un tag `v*` (p. ej. `v1.0.0`) publica un único Release
+  con el `.bin`, el APK y el firmware del Flipper (`release.yml`).
+- **Release suelto:** un tag `esp32-v*` (solo el `.bin`) o `apk-v*` (solo el APK)
+  sigue funcionando.
 
 ## 2. Cómo flashear el M5StickC Plus2
 
