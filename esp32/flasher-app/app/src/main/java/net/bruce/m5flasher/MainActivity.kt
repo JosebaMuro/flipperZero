@@ -149,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (assetUrl == null) {
-                    runOnUiThread { log("No hay ningun Release con $FW_ASSET todavia.\nCrea un tag esp32-v* o usa 'Elegir .bin'.") }
+                    runOnUiThread { log("No hay ningun Release con $FW_ASSET todavia.\nCrea un tag v* (Release unificado) o esp32-v*, o usa 'Elegir .bin'.") }
                     return@Thread
                 }
                 runOnUiThread { log("Descargando $FW_ASSET ($tag)...") }

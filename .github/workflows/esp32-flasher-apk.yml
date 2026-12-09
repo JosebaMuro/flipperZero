@@ -14,6 +14,8 @@ on:
       - "esp32/flasher-app/**"
     tags: ["apk-v*"]
   workflow_dispatch:
+  # Lo llama release.yml para el Release unificado (tags v*).
+  workflow_call:
 
 permissions:
   contents: write

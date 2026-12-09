@@ -111,15 +111,19 @@ Cada `push` dispara el workflow [`build.yml`](.github/workflows/build.yml), que
 clona Momentum, aplica la config y compila. Los artefactos quedan en la pestaña
 **Actions → último run → Artifacts**.
 
-Para publicar un Release instalable, haz push de un tag `v*`:
+Para publicar un Release instalable, haz push de un tag `v*` (o créalo desde
+la web: **Releases → Draft a new release → Choose a tag → `v1.0.0` → Create new tag**):
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
-El workflow adjuntará al Release: el `.tgz` instalable, el `.dfu` completo, el
-SDK y el `resources.tgz`.
+El tag `v*` lanza [`release.yml`](.github/workflows/release.yml), que compila **en
+paralelo** el firmware del Flipper, el firmware Bruce del M5StickC Plus2 y el APK
+flasher OTG, y publica **un único Release** con todo: el `.tgz` instalable, el
+`.dfu` completo, el SDK, el `resources.tgz`, `Bruce-m5stack-cplus2.bin`,
+`BruceFlasher-m5stickc-plus2.apk` y un `SHA256SUMS.txt` común.
 
 ### En local
 Requiere Linux/macOS y ~3 GB libres. El toolchain lo descarga `fbt`:

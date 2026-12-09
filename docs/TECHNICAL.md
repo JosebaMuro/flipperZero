@@ -90,7 +90,8 @@ Pasos: checkout del harness → `git clone` de Momentum + `submodule update
 --recursive --depth 1` → `git remote remove origin` (evita un crash de
 `version.py` con HEAD *detached*) → copia de la config → `./fbt ... copro_dist
 updater_package fap_dist` → recoge artefactos → `upload-artifact` →
-(en tags `v*`) `action-gh-release` publica el Release con los binarios.
+en tags `v*`, `release.yml` llama a este workflow (y a los del M5StickC y el
+APK) como reutilizables, en paralelo, y publica un único Release con todo.
 
 `MOMENTUM_REF` fija el commit base; súbelo para actualizar la base del firmware.
 
