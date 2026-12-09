@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- WCH (CH9102/CH340) usado por el M5StickC Plus2. VID 0x1A86 = 6790. -->
+    <usb-device vendor-id="6790" />
+    <!-- Silicon Labs CP210x (0x10C4 = 4292), por si se usa otra placa ESP32. -->
+    <usb-device vendor-id="4292" />
+</resources>
