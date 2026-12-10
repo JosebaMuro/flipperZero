@@ -26,7 +26,11 @@
 #include <ibutton/ibutton_protocols.h>
 #include <lfrfid/lfrfid_worker.h>
 #include <lfrfid/protocols/lfrfid_protocols.h>
+#include <nfc/nfc.h>
+#include <nfc/nfc_scanner.h>
+#include <nfc/nfc_device.h>
 #include <toolbox/protocols/protocol_dict.h>
+#include <string.h>
 
 #define TAG "ExposureDemo"
 #define OUT_DIR "/ext/apps_data/exposure_demo"
@@ -42,13 +46,17 @@ typedef enum {
     MenuScan,
     MenuIButton,
     MenuRfid,
+    MenuNfc,
     MenuAbout,
 } MenuId;
 
 typedef enum {
     EventIButtonRead = 1,
     EventRfidRead = 2,
+    EventNfcRead = 3,
 } CustomEvent;
+
+#define NFC_MAX_PROTOCOLS 8
 
 typedef struct {
     ViewDispatcher* view_dispatcher;
@@ -64,6 +72,12 @@ typedef struct {
     ProtocolDict* rfid_dict;
     LFRFIDWorker* rfid_worker;
     ProtocolId rfid_proto;
+
+    Nfc* nfc;
+    NfcScanner* nfc_scanner;
+    NfcProtocol nfc_protocols[NFC_MAX_PROTOCOLS];
+    size_t nfc_protocol_num;
+    volatile bool nfc_signaled;
 
     ViewId current_view;
     char session_fname[32];
@@ -168,7 +182,7 @@ static void write_report(App* app) {
         "{\n"
         "  \"version\": 1,\n"
         "  \"device\": \"Flipper Zero\",\n"
-        "  \"firmware\": \"Momentum Lean Audit v0.1.0\",\n"
+        "  \"firmware\": \"Momentum Lean Audit\",\n"
         "  \"captured_at\": \"%s\",\n"
         "  \"scope_ack\": \"self_audit_or_authorized_test\",\n"
         "  \"summary\": \"%d elementos; max severidad: %s\",\n"
@@ -524,6 +538,120 @@ static void handle_rfid_read(App* app) {
     furi_string_free(brief);
 }
 
+/* --------------------- captura NFC en vivo --------------------- */
+
+// Corre en el hilo del escaner NFC: copia los protocolos detectados y avisa
+// una sola vez al bucle principal (los nombres se resuelven alli).
+static void nfc_scan_cb(NfcScannerEvent event, void* context) {
+    App* app = context;
+    if(event.type != NfcScannerEventTypeDetected) return;
+    if(app->nfc_signaled) return;
+
+    size_t n = event.data.protocol_num;
+    if(n > NFC_MAX_PROTOCOLS) n = NFC_MAX_PROTOCOLS;
+    for(size_t i = 0; i < n; i++) {
+        app->nfc_protocols[i] = event.data.protocols[i];
+    }
+    app->nfc_protocol_num = n;
+    app->nfc_signaled = true;
+    view_dispatcher_send_custom_event(app->view_dispatcher, EventNfcRead);
+}
+
+static void start_nfc_capture(App* app) {
+    popup_reset(app->popup);
+    popup_set_header(app->popup, "Lectura NFC 13.56MHz", 64, 10, AlignCenter, AlignTop);
+    popup_set_text(
+        app->popup, "Acerca TU tarjeta\nNFC al lomo\n(uso autorizado)", 64, 30, AlignCenter, AlignTop);
+    app->current_view = ViewCapture;
+    view_dispatcher_switch_to_view(app->view_dispatcher, ViewCapture);
+
+    app->nfc_protocol_num = 0;
+    app->nfc_signaled = false;
+    app->nfc_scanner = nfc_scanner_alloc(app->nfc);
+    nfc_scanner_start(app->nfc_scanner, nfc_scan_cb, app);
+}
+
+static void finish_nfc_capture(App* app) {
+    if(app->nfc_scanner) {
+        nfc_scanner_stop(app->nfc_scanner);
+        nfc_scanner_free(app->nfc_scanner);
+        app->nfc_scanner = NULL;
+    }
+}
+
+static void handle_nfc_read(App* app) {
+    finish_nfc_capture(app);
+    if(app->nfc_protocol_num == 0) {
+        show_text(app, "No se detecto ninguna tarjeta NFC.\n\nPulsa atras y reintenta.");
+        return;
+    }
+
+    // Lista de tecnologias detectadas y severidad segun el tipo.
+    FuriString* techs = furi_string_alloc();
+    int severity = 1; // media por defecto
+    for(size_t i = 0; i < app->nfc_protocol_num; i++) {
+        const char* pname = nfc_device_get_protocol_name(app->nfc_protocols[i]);
+        if(i > 0) furi_string_cat_str(techs, ", ");
+        furi_string_cat_str(techs, pname ? pname : "desconocido");
+        if(pname && (strstr(pname, "Classic") || strstr(pname, "EMV") || strstr(pname, "Bank"))) {
+            severity = 2; // alta: clonable/con datos sensibles
+        }
+    }
+
+    const char* reveals =
+        (severity == 2) ?
+            "Tarjeta NFC con tecnologia sensible (p.ej. acceso tipo Mifare Classic o tarjeta de pago). Expone UID y tipo; segun la tecnologia permite clonado o lectura de datos." :
+            "Tarjeta NFC detectada. Expone su UID y tecnologia; segun el tipo puede permitir clonado del UID.";
+    const char* categories =
+        (severity == 2) ? "\"identifier\",\"access_credential\",\"payment\"" :
+                          "\"identifier\",\"access_credential\"";
+
+    FuriString* data_type = furi_string_alloc_printf("Tarjeta NFC %s", furi_string_get_cstr(techs));
+    FuriString* detail =
+        furi_string_alloc_printf("Tecnologias detectadas: %s", furi_string_get_cstr(techs));
+    FuriString* e_dt = furi_string_alloc();
+    FuriString* e_detail = furi_string_alloc();
+    json_escape(data_type, e_dt);
+    json_escape(detail, e_detail);
+
+    FuriString* obj = furi_string_alloc();
+    furi_string_printf(
+        obj,
+        "    {\n"
+        "      \"source\": \"nfc\",\n"
+        "      \"data_type\": \"%s\",\n"
+        "      \"severity\": \"%s\",\n"
+        "      \"detail\": \"%s\",\n"
+        "      \"raw_ref\": null,\n"
+        "      \"capture\": \"live_read\",\n"
+        "      \"reveals\": \"%s\",\n"
+        "      \"data_categories\": [%s],\n"
+        "      \"clonable\": %s,\n"
+        "      \"attack_examples\": [\"Clonado del UID a tarjeta magic\"]\n"
+        "    }",
+        furi_string_get_cstr(e_dt),
+        sev_name(severity),
+        furi_string_get_cstr(e_detail),
+        reveals,
+        categories,
+        severity == 2 ? "true" : "false");
+    add_finding(app, obj, severity);
+
+    FuriString* msg = furi_string_alloc_printf(
+        "Detectada: %s\n\nAnadida al informe (severidad %s).\nPulsa atras.",
+        furi_string_get_cstr(techs),
+        severity == 2 ? "ALTA" : "MEDIA");
+    show_text(app, furi_string_get_cstr(msg));
+
+    furi_string_free(msg);
+    furi_string_free(obj);
+    furi_string_free(e_dt);
+    furi_string_free(e_detail);
+    furi_string_free(data_type);
+    furi_string_free(detail);
+    furi_string_free(techs);
+}
+
 /* --------------------- callbacks --------------------- */
 
 static void submenu_cb(void* context, uint32_t index) {
@@ -541,10 +669,12 @@ static void submenu_cb(void* context, uint32_t index) {
         start_ibutton_capture(app);
     } else if(index == MenuRfid) {
         start_rfid_capture(app);
+    } else if(index == MenuNfc) {
+        start_nfc_capture(app);
     } else if(index == MenuAbout) {
         show_text(
             app,
-            "Exposure Demo\n\nAuditoria DEFENSIVA de tu propia exposicion. Inventaria lo guardado y lee en vivo, y genera un informe para la IA del APK.\n\nUso autorizado: solo material propio o con permiso.");
+            "Exposure Demo\n\nAuditoria DEFENSIVA de tu propia exposicion. Inventaria lo guardado y lee en vivo (iButton, RFID 125kHz y NFC), y genera un informe para la IA del APK.\n\nUso autorizado: solo material propio o con permiso.");
     }
 }
 
@@ -555,6 +685,9 @@ static bool custom_event_cb(void* context, uint32_t event) {
         return true;
     } else if(event == EventRfidRead) {
         handle_rfid_read(app);
+        return true;
+    } else if(event == EventNfcRead) {
+        handle_nfc_read(app);
         return true;
     }
     return false;
@@ -568,6 +701,7 @@ static bool navigation_cb(void* context) {
     if(app->current_view == ViewCapture) {
         finish_ibutton_capture(app);
         finish_rfid_capture(app);
+        finish_nfc_capture(app);
     }
     app->current_view = ViewMenu;
     view_dispatcher_switch_to_view(app->view_dispatcher, ViewMenu);
@@ -611,6 +745,11 @@ int32_t exposure_demo_app(void* p) {
     app->rfid_proto = PROTOCOL_NO;
     lfrfid_worker_start_thread(app->rfid_worker);
 
+    app->nfc = nfc_alloc();
+    app->nfc_scanner = NULL;
+    app->nfc_protocol_num = 0;
+    app->nfc_signaled = false;
+
     app->view_dispatcher = view_dispatcher_alloc();
     app->submenu = submenu_alloc();
     app->widget = widget_alloc();
@@ -619,6 +758,7 @@ int32_t exposure_demo_app(void* p) {
     submenu_add_item(app->submenu, "Escanear mi material", MenuScan, submenu_cb, app);
     submenu_add_item(app->submenu, "Leer llave iButton (vivo)", MenuIButton, submenu_cb, app);
     submenu_add_item(app->submenu, "Leer RFID 125kHz (vivo)", MenuRfid, submenu_cb, app);
+    submenu_add_item(app->submenu, "Leer NFC 13.56MHz (vivo)", MenuNfc, submenu_cb, app);
     submenu_add_item(app->submenu, "Acerca de (uso autorizado)", MenuAbout, submenu_cb, app);
 
     view_dispatcher_add_view(app->view_dispatcher, ViewMenu, submenu_get_view(app->submenu));
@@ -635,6 +775,8 @@ int32_t exposure_demo_app(void* p) {
 
     finish_ibutton_capture(app);
     finish_rfid_capture(app);
+    finish_nfc_capture(app);
+    nfc_free(app->nfc);
     ibutton_worker_stop_thread(app->ibtn_worker);
     ibutton_worker_free(app->ibtn_worker);
     ibutton_key_free(app->ibtn_key);
