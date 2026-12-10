@@ -1,0 +1,126 @@
+name: Compilar tool .fap (usuario)
+
+# Compila UNA app de usuario (.fap) con ufbt, fijando el SDK al publicado en
+# nuestro Release unificado, de modo que el .fap coincide con la API exacta del
+# firmware. Pensado para que la IA de la app Android genere una tool, la escriba
+# en user_faps/<nombre>/ (via API de GitHub) y dispare este workflow; el .fap
+# sale como artifact "user-fap-<appid>" para descargarlo e instalarlo por BLE.
+#
+# Es un workflow APARTE: NO entra en el `needs` de release.yml, así un .fap roto
+# nunca bloquea el Release del firmware.
+
+on:
+  workflow_call:
+    inputs:
+      project_path:
+        description: "Ruta de la carpeta con application.fam (dentro del repo)"
+        required: false
+        default: "user_faps/example_hello"
+        type: string
+      ref:
+        description: "Rama o commit donde está el proyecto (vacío = ref del evento)"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Tag del Release del que tomar el SDK (vacío = último)"
+        required: false
+        default: ""
+        type: string
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: "Ruta de la carpeta con application.fam (dentro del repo)"
+        required: true
+        default: "user_faps/example_hello"
+        type: string
+      ref:
+        description: "Rama o commit donde está el proyecto (vacío = ref del evento)"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Tag del Release del que tomar el SDK (vacío = último)"
+        required: false
+        default: ""
+        type: string
+  # Valida el ejemplo en cada PR que toque las tools o este workflow.
+  pull_request:
+    paths:
+      - "user_faps/**"
+      - ".github/workflows/build-fap.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-fap:
+    name: ufbt build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Validar proyecto y leer appid
+        run: |
+          set -euo pipefail
+          PROJ="${{ inputs.project_path }}"
+          [ -z "$PROJ" ] && PROJ="user_faps/example_hello"
+          # Seguridad: ruta relativa dentro del repo, sin salir con ".."
+          case "$PROJ" in
+            /*|*..*) echo "::error::project_path inválido: $PROJ"; exit 1;;
+          esac
+          test -f "$PROJ/application.fam" || { echo "::error::no existe $PROJ/application.fam"; exit 1; }
+          APPID=$(sed -n "s/.*appid[[:space:]]*=[[:space:]]*['\"]\([A-Za-z0-9_]*\)['\"].*/\1/p" "$PROJ/application.fam" | head -1)
+          test -n "$APPID" || { echo "::error::no se pudo leer appid de application.fam"; exit 1; }
+          echo "APPID=$APPID" >> "$GITHUB_ENV"
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "Proyecto: $PROJ  ·  appid: $APPID"
+
+      - name: Descargar SDK del Release publicado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p _sdk
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --json tagName -q .tagName)
+          fi
+          echo "SDK tomado del Release: $TAG"
+          gh release download "$TAG" -p 'flipper-z-f7-sdk-*.zip' -D _sdk
+          SDK=$(ls _sdk/flipper-z-f7-sdk-*.zip | head -1)
+          test -f "$SDK" || { echo "::error::el Release $TAG no trae flipper-z-f7-sdk-*.zip"; exit 1; }
+          echo "SDK_ZIP=$PWD/$SDK" >> "$GITHUB_ENV"
+
+      - name: Instalar ufbt
+        run: pip install --upgrade ufbt
+
+      - name: Fijar ufbt al SDK del Release
+        run: ufbt update --hw-target=f7 --local="$SDK_ZIP"
+
+      - name: Compilar el .fap
+        run: |
+          set -euo pipefail
+          cd "$PROJ"
+          ufbt
+
+      - name: Recoger el .fap
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          FAP=$(find "$PROJ" -name "$APPID.fap" -print -quit)
+          [ -z "$FAP" ] && FAP=$(find "$PROJ" -name '*.fap' -print -quit)
+          test -n "$FAP" || { echo "::error::ufbt no generó ningún .fap"; exit 1; }
+          cp "$FAP" "out/$APPID.fap"
+          echo "== .fap generado =="; ls -la out/
+          sha256sum out/*.fap
+
+      - name: Subir artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: user-fap-${{ env.APPID }}
+          path: out/*.fap
+          if-no-files-found: error
