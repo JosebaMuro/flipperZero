@@ -78,3 +78,14 @@ Herramienta **defensiva**: sirve para ver qué datos de **tus** dispositivos y t
 3. **Informe de seguridad**: escribe qué quieres proteger (tarjetas, mando del garaje, llaves...) y pulsa **Generar informe de seguridad**. La IA local explica qué quedó expuesto, qué datos están en riesgo y qué hacer, ordenado por prioridad. Si no tienes IA configurada, verás igualmente el resumen de lo captado.
 
 Nada sale del móvil ni del Flipper: la captura queda en tu SD y el análisis corre en local.
+
+## 9. Herramientas en C (.fap)
+
+Cuando JavaScript no basta (temporización fina, drivers, protocolos nuevos), la IA puede generar una **app en C (.fap)**. Como el móvil no puede compilar, la compilación se hace en **GitHub Actions** y la app instala el `.fap` resultante por Bluetooth.
+
+1. **Token de GitHub** (una vez): en Estudio → *Token GitHub*. Crea en github.com → Settings → Developer settings → **Fine-grained token** con acceso al repo del firmware y permisos **Contents** y **Actions** (lectura/escritura). Pégalo en la app; se guarda solo en el móvil.
+2. **Generar C con IA**: escribe qué debe hacer y pulsa *Generar C con IA*. Revisa el código.
+3. **Compilar en GitHub**: la app sube el proyecto a una rama, lanza el build y espera (varios minutos). Si el build falla, verás el motivo.
+4. **Instalar .fap**: se escribe en `/ext/apps/Tools/` del Flipper por Bluetooth. Ábrelo desde Apps → Tools.
+
+Uso legal y autorizado. Para módulos del M5StickC (ESP32) el flujo equivalente llegará en una fase posterior.

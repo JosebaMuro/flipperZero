@@ -89,6 +89,23 @@ object PromptBuilder {
         }
     }
 
+    /** Prompt para que la IA genere una app en C (.fap) del Flipper. */
+    fun buildFapC(rag: Rag, request: String, currentCode: String, template: String): String {
+        val ctx = rag.search("fap aplicacion C application.fam api furi gui $request".take(600), k = 5)
+            .joinToString("\n\n") { "### ${it.title}\n${it.text.take(1800)}" }
+        return buildString {
+            append("Eres un experto en apps en C (.fap) para el firmware Momentum del Flipper Zero, que se compilan con ufbt.\n")
+            append("Reglas: usa solo la API pública del firmware (furi, gui, input, notification, storage, subghz, nfc...); ")
+            append("el entry_point se llamará igual que el appid con sufijo _app; reserva y libera todo lo que creas; ")
+            append("sal con el botón Back; no uses librerías externas. Uso legal y autorizado.\n\n")
+            append("Documentación del SDK:\n").append(ctx).append("\n\n")
+            append("Plantilla base:\n```c\n").append(template).append("\n```\n\n")
+            if (currentCode.isNotBlank() && currentCode != template) append("Código actual:\n```c\n").append(currentCode).append("\n```\n\n")
+            append("Petición: ").append(request).append("\n")
+            append("Responde SOLO con el fichero .c completo en un bloque ```c.")
+        }
+    }
+
     /** Plantilla de turno de Gemma para modelos en el dispositivo. */
     fun gemma(prompt: String) = "<start_of_turn>user\n$prompt<end_of_turn>\n<start_of_turn>model\n"
 
@@ -113,7 +130,7 @@ object PromptBuilder {
     }
 
     fun extractCode(answer: String): String {
-        val m = Regex("```(?:js|javascript)?\\s*\\n([\\s\\S]*?)```").find(answer)
+        val m = Regex("```[a-zA-Z+]*\\s*\\n([\\s\\S]*?)```").find(answer)
         return (m?.groupValues?.get(1) ?: answer).trim()
     }
 }

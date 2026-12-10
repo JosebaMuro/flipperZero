@@ -42,6 +42,9 @@ import es.flipperremote.ai.OnDeviceAi
 import es.flipperremote.ai.PromptBuilder
 import es.flipperremote.audit.ExposureParser
 import es.flipperremote.audit.ExposureReport
+import es.flipperremote.gh.GhSettings
+import es.flipperremote.gh.GitHubBuilder
+import es.flipperremote.studio.FapProject
 import es.flipperremote.ble.FlipperBle
 import es.flipperremote.fw.FirmwareUpdater
 import es.flipperremote.studio.Linter
@@ -94,6 +97,9 @@ class MainActivity : Activity() {
     // Estado del estudio
     private var toolName: EditText? = null
     private var toolCode: EditText? = null
+    private val ghSettings by lazy { GhSettings(this) }
+    private var lastFap: ByteArray? = null
+    private var lastFapName: String = "mi_tool"
 
     // ================================================================ Ciclo de vida
 
@@ -559,6 +565,9 @@ class MainActivity : Activity() {
         ))
         content.addView(result)
 
+        // ---- Herramientas en C (.fap), compiladas en GitHub Actions
+        addFapSection()
+
         // ---- Documentación (RAG local)
         content.addView(title("Buscar en la documentación"))
         val q = edit("¿Qué necesitas? p. ej. \"leer RSSI subghz\"")
@@ -607,6 +616,106 @@ class MainActivity : Activity() {
             }
         })
         content.addView(aiOut)
+    }
+
+    // ---------------------------------------------------------------- Herramientas en C (.fap)
+
+    private fun addFapSection() {
+        content.addView(title("Herramientas en C (.fap)"))
+        content.addView(text(
+            "Para lo que JavaScript no cubre, la IA genera una app en C y se compila en GitHub Actions (el móvil no compila). El .fap resultante se instala por Bluetooth. Requiere un token de GitHub.",
+            12f, Color.LTGRAY,
+        ))
+
+        val nameF = edit("Nombre del tool", lastFapName)
+        val codeF = edit("Código C (.fap)", FapProject.cTemplate, multiline = true)
+        val reqF = edit("¿Qué debe hacer la app en C? (p. ej. contador con GPIO)")
+        val fapOut = text("", 12f, Color.LTGRAY, mono = true)
+
+        content.addView(row(
+            button("Plantilla C", small = true) { codeF.setText(FapProject.cTemplate) },
+            button("Token GitHub", small = true) { configureGitHub() },
+        ))
+        content.addView(nameF)
+        content.addView(HorizontalScrollView(this).apply { addView(codeF) })
+        content.addView(reqF)
+
+        content.addView(button("Generar C con IA") {
+            val request = reqF.text.toString().trim()
+            if (request.isEmpty()) { toast("Escribe qué debe hacer"); return@button }
+            fapOut.text = "Generando C… (en el móvil puede tardar 1-3 min)"
+            ui.launch {
+                try {
+                    val backend = withContext(Dispatchers.Default) { getAi() }
+                    val p = PromptBuilder.buildFapC(rag, request, codeF.text.toString(), FapProject.cTemplate)
+                    val answer = withContext(Dispatchers.Default) { backend.generate(p, null) }
+                    val name = FapProject.appId(nameF.text.toString())
+                    codeF.setText(FapProject.ensureEntryPoint(nameF.text.toString(), PromptBuilder.extractCode(answer)))
+                    fapOut.text = "✓ C generado con ${backend.label} (entry_point ${name}_app). Revísalo y pulsa Compilar."
+                } catch (e: Exception) { fapOut.text = "IA no disponible: ${e.message}" }
+            }
+        })
+
+        content.addView(button("Compilar en GitHub") {
+            if (!ghSettings.configured) { toast("Configura primero el token de GitHub"); configureGitHub(); return@button }
+            val name = FapProject.appId(nameF.text.toString())
+            val code = FapProject.ensureEntryPoint(nameF.text.toString(), codeF.text.toString())
+            codeF.setText(code)
+            lastFapName = nameF.text.toString()
+            fapOut.text = "Compilando en GitHub Actions… (varios minutos)"
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            ui.launch {
+                try {
+                    val fap = withContext(Dispatchers.IO) {
+                        GitHubBuilder(ghSettings).buildFap(name, FapProject.files(nameF.text.toString(), code)) { m ->
+                            runOnUiThread { if (currentPage == "Estudio") fapOut.text = m }
+                        }
+                    }
+                    lastFap = fap
+                    fapOut.text = "✓ Compilado: ${fap.size / 1024} KB. Pulsa Instalar .fap."
+                } catch (e: Exception) {
+                    fapOut.text = "Error al compilar: ${e.message}"
+                } finally {
+                    runOnUiThread { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                }
+            }
+        })
+
+        content.addView(button("Instalar .fap en el Flipper") {
+            val fap = lastFap ?: run { toast("Primero compila el .fap"); return@button }
+            val id = FapProject.appId(lastFapName)
+            task("Instalar .fap") {
+                hub.api.mkdirs("/ext/apps/Tools")
+                val path = "/ext/apps/Tools/$id.fap"
+                hub.api.writeFile(path, fap) { }
+                withContext(Dispatchers.Main) { fapOut.text = "✓ Instalado en $path. Ábrelo desde Apps > Tools en el Flipper." }
+            }
+        })
+        content.addView(fapOut)
+    }
+
+    private fun configureGitHub() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val token = edit("Token (PAT fine-grained)", ghSettings.token)
+        val owner = edit("Owner", ghSettings.owner)
+        val repo = edit("Repo", ghSettings.repo)
+        val branch = edit("Rama de trabajo", ghSettings.branch)
+        val wf = edit("Workflow", ghSettings.workflow)
+        box.addView(text("El token se guarda solo en el móvil. Créalo en github.com → Settings → Developer settings → Fine-grained tokens, con acceso a este repo y permisos Contents (RW) y Actions (RW).", 11f, Color.GRAY))
+        listOf(token, owner, repo, branch, wf).forEach { box.addView(it) }
+        AlertDialog.Builder(this)
+            .setTitle("GitHub para compilar .fap")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Guardar") { _, _ ->
+                ghSettings.token = token.text.toString()
+                ghSettings.owner = owner.text.toString()
+                ghSettings.repo = repo.text.toString()
+                ghSettings.branch = branch.text.toString()
+                ghSettings.workflow = wf.text.toString()
+                toast("Guardado")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     /** Búfer oculto que recibe siempre los frames: da la última pantalla a la IA con visión. */

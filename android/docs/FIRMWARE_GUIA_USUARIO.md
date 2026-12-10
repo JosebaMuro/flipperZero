@@ -86,6 +86,20 @@ flashea `flipper-z-f7-full-*.dfu` con qFlipper o `dfu-util`.
 - **mass_storage**: emula una unidad USB.
 - **U2F** (integrado): segundo factor FIDO.
 
+### 🛡️ Exposure Demo (auditoría defensiva de TU exposición)
+En **Apps → Tools → Exposure Demo**. Demuestra, de forma defensiva, qué datos
+exponen tus propias tarjetas, llaves y mandos, y genera un informe para que la
+IA de la app te dé consejos de protección. Opciones:
+1. **Escanear mi material**: inventaría lo que ya tienes guardado en la SD
+   (NFC, RFID 125 kHz, Sub-GHz, Infrarrojos, iButton) y clasifica qué revela cada
+   volcado y su riesgo.
+2. **Leer en vivo**: acerca TU llave **iButton**, TU tarjeta **RFID 125 kHz** o
+   TU tarjeta **NFC** y la app detecta la tecnología y qué expone.
+3. Todo se guarda en `SD:/apps_data/exposure_demo/<fecha>.json`; pásalo a la app
+   Android (pestaña Auditoría) por BLE para el análisis y los consejos.
+
+> Solo sobre material propio o con autorización; la app avisa al entrar.
+
 ---
 
 ## 4. Preguntas frecuentes
