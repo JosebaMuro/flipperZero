@@ -28,7 +28,10 @@ class Rag(ctx: Context) {
                 sb.clear()
             }
             for (line in text.lines()) {
-                if (line.startsWith("## ")) { flush(); title = line.removePrefix("## ").trim() }
+                when {
+                    line.startsWith("### ") -> { flush(); title = line.removePrefix("### ").trim() }
+                    line.startsWith("## ") -> { flush(); title = line.removePrefix("## ").trim() }
+                }
                 sb.append(line).append('\n')
             }
             flush()

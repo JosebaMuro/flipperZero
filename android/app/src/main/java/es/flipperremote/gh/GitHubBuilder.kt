@@ -119,7 +119,7 @@ class GitHubBuilder(private val s: GhSettings) {
         log("Lanzando la compilación en Actions…")
         val dispatch = JSONObject()
             .put("ref", s.branch)
-            .put("inputs", JSONObject().put("project", name).put("branch", s.branch))
+            .put("inputs", JSONObject().put("project_path", "user_faps/$name").put("ref", s.branch))
         require2xx(
             conn("POST", "${repoPath()}/actions/workflows/${s.workflow}/dispatches", dispatch.toString()),
             "Disparar ${s.workflow}",
