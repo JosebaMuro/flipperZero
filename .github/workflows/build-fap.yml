@@ -99,7 +99,7 @@ jobs:
         run: pip install --upgrade ufbt
 
       - name: Fijar ufbt al SDK del Release
-        run: ufbt update --local="$SDK_ZIP"
+        run: ufbt update --hw-target=f7 --local="$SDK_ZIP"
 
       - name: Compilar el .fap
         run: |
