@@ -102,3 +102,21 @@ que el toolchain de Flipper y rompe el build con `-Werror` (strict-aliasing en e
 HAL, `PRIu64` en mjs, etc.). Por eso el build fiable usa el toolchain oficial que
 descarga `fbt`. Si compilas con el del sistema, añade `-Wno-error` en
 `site_scons/cc.scons` (solo para ese build local).
+
+## 8. CI de tools de usuario (`.github/workflows/build-fap.yml`)
+
+Workflow APARTE de `build.yml`/`release.yml` para compilar una `.fap` suelta
+(p. ej. la que genera la IA de la app), sin que un fallo bloquee el firmware.
+
+- Disparadores: `workflow_call`, `workflow_dispatch` (inputs `project_path`,
+  `ref`, `release_tag`) y `pull_request` (valida `user_faps/example_hello/`).
+- Pasos: lee el `appid` de `application.fam` → `gh release download` del
+  `flipper-z-f7-sdk-*.zip` del Release → `ufbt update --hw-target=f7 --local=<zip>`
+  (el `--hw-target` es obligatorio con `--local`) → `ufbt` en la carpeta del
+  proyecto → sube el artifact **`user-fap-<appid>`**.
+- Fijar ufbt al SDK publicado garantiza que la `.fap` case con la API del
+  firmware instalado. El índice de esa API está en `docs/API_INDEX.md`.
+
+La app lo dispara por la API de GitHub una vez el workflow esté en `main`
+(`workflow_dispatch` solo corre en la rama por defecto). Ver el dossier RAG para
+el flujo completo (`user_faps/<nombre>/` → dispatch → artifact → instalar por BLE).

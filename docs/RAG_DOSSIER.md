@@ -177,6 +177,13 @@ Solo son usables los símbolos exportados en `targets/f7/api_symbols.csv`. Si un
 función no está exportada, enlaza con `fap_libs=["..."]` o inclúyela como
 `fap_private_libs`.
 
+El **índice completo de la API exportada a los `.fap`** (firmas de ~2623
+funciones, 567 variables y 335 cabeceras, versión de API 87.1) está en
+`docs/API_INDEX.md`, generado desde `api_symbols.csv` del commit base. La IA debe
+escribir C usando SOLO símbolos de ese índice e incluir la cabecera que declara
+cada función; un símbolo que no esté en el índice no carga aunque exista en el
+código del firmware.
+
 ## Compilar, probar y desplegar una herramienta
 
 ### Con el firmware completo (fbt)
@@ -201,6 +208,30 @@ La `.fap` resultante se puede copiar a `SD:/apps/<fap_category>/`.
 - `.fap` compilada: `build/f7-firmware-C/.extapps/<appid>.fap` y `dist/`.
 - En la ROM/paquete: las FAP y asset packs van en `build/latest/resources/` →
   `resources.tgz` → `SD:/apps/...`. El `updater_package` las incluye.
+
+## Compilar en la nube desde la app (build-fap.yml)
+
+La app Android no compila C en el móvil: la IA genera el proyecto y la
+**compilación corre en GitHub Actions** con ufbt, fijado al SDK publicado en el
+Release unificado (`flipper-z-f7-sdk-*.zip`), de modo que la `.fap` coincide con
+la API exacta del firmware instalado.
+
+Flujo:
+1. La IA escribe el proyecto en `user_faps/<nombre>/` (application.fam + fuentes)
+   en una rama, vía la API de GitHub (PAT fine-grained: este repo,
+   permisos `contents` + `actions`).
+2. Dispara el workflow **`build-fap.yml`** por `workflow_dispatch`:
+   `POST /repos/<owner>/<repo>/actions/workflows/build-fap.yml/dispatches`
+   con `ref` (la rama) e `inputs` `{ project_path: "user_faps/<nombre>", ref, release_tag }`.
+3. El workflow compila con ufbt (`ufbt update --hw-target=f7 --local=<sdk.zip>`,
+   con el SDK bajado del Release) y sube el artifact **`user-fap-<appid>`**
+   (dentro va `<appid>.fap`).
+4. La app descarga el artifact y lo instala por BLE en `SD:/apps/<categoría>/`.
+
+`workflow_dispatch` solo está disponible cuando `build-fap.yml` está en la rama
+por defecto (main). Plantilla de partida: `user_faps/example_hello/`. Fallback
+sin token: exportar el proyecto en un `.zip` y subirlo a mano. Es un workflow
+APARTE del Release: un `.fap` roto nunca bloquea la compilación del firmware.
 
 ## Añadir una herramienta a ESTE firmware "Lean Audit"
 
