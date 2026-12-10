@@ -37,9 +37,13 @@ jobs:
     name: APK flasher OTG
     uses: ./.github/workflows/esp32-flasher-apk.yml
 
+  flipperapp:
+    name: App Flipper Remote (Android)
+    uses: ./.github/workflows/android-apk.yml
+
   release:
     name: Juntar binarios y publicar Release
-    needs: [flipper, m5stickc, apk]
+    needs: [flipper, m5stickc, apk, flipperapp]
     runs-on: ubuntu-latest
     steps:
       - name: Descargar los tres artifacts
@@ -54,12 +58,13 @@ jobs:
           cp artifacts/momentum-lean-audit/*      release/
           cp artifacts/bruce-m5stickc-plus2/*.bin release/
           cp artifacts/bruce-flasher-apk/*.apk    release/
+          cp artifacts/FlipperRemote-debug-apk/*.apk release/
           cd release
           sha256sum * | tee SHA256SUMS.txt
           echo "== Binarios del Release =="
           ls -la
           # Si falta alguno de los tres, fallar antes de publicar nada.
-          ls flipper-z-f7-update-*.tgz Bruce-m5stack-cplus2.bin BruceFlasher-m5stickc-plus2.apk
+          ls flipper-z-f7-update-*.tgz Bruce-m5stack-cplus2.bin BruceFlasher-m5stickc-plus2.apk FlipperRemote-debug.apk
 
       - name: Subir paquete combinado (para comprobarlo sin Release)
         uses: actions/upload-artifact@v4
@@ -86,6 +91,7 @@ jobs:
             | Flipper Zero (recuperacion) | `flipper-z-f7-full-*.dfu` | Flasheo USB DFU |
             | **M5StickC Plus2** | `Bruce-m5stack-cplus2.bin` | Con el APK de abajo por USB-OTG, esptool-js o M5Burner, en la direccion **0x0** |
             | **Android** | `BruceFlasher-m5stickc-plus2.apk` | Instalar (origenes desconocidos) y flashear el stick por USB-OTG |
+            | **Android (app Flipper)** | `FlipperRemote-debug.apk` | App para controlar el Flipper por Bluetooth: remoto, apps, actualizar firmware, estudio de herramientas y auditoria de exposicion |
 
             Tambien: `flipper-z-f7-resources.tgz` (recursos para la SD),
             `flipper-z-f7-sdk-*.zip` (SDK para ufbt) y `SHA256SUMS.txt`.
