@@ -10,6 +10,7 @@ on:
       - "android/**"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
+  workflow_call: # lo reutiliza release.yml para incluir el APK en el Release
 
 permissions:
   contents: read
